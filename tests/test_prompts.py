@@ -1,4 +1,5 @@
 import unittest
+from datetime import date
 from io import StringIO
 from unittest.mock import MagicMock, patch
 
@@ -138,73 +139,84 @@ class TestPromptIntFloat(unittest.TestCase):
         self.assertEqual(mock_input.call_count, 2)
 
 
-class TestPromptStartMonth(unittest.TestCase):
-    def test_prompt_start_month_config(self):
-        from payday.prompts import prompt_start_month
+class TestPromptStartDate(unittest.TestCase):
+    def test_prompt_start_date_config(self):
+        from payday.prompts import prompt_start_date
 
-        result = prompt_start_month(config={"start_month": 4})
-        self.assertEqual(result, 4)
+        result = prompt_start_date(config={"start_date": "2026-04-06"})
+        self.assertEqual(result, date(2026, 4, 6))
 
-    def test_prompt_start_month_config_out_of_range_raises(self):
-        from payday.prompts import prompt_start_month
+    def test_prompt_start_date_config_out_of_range_raises(self):
+        from payday.prompts import prompt_start_date
 
         with self.assertRaises(ValueError):
-            prompt_start_month(config={"start_month": 13})
+            prompt_start_date(config={"start_date": "2026-13-45"})
         with self.assertRaises(ValueError):
-            prompt_start_month(config={"start_month": 0})
+            prompt_start_date(config={"start_date": "2026-04-05"})
+        with self.assertRaises(ValueError):
+            prompt_start_date(config={"start_date": "2027-04-06"})
 
-    def test_prompt_start_month_config_true_default(self):
-        from payday.prompts import prompt_start_month
+    def test_prompt_start_date_config_true_default(self):
+        from payday.prompts import prompt_start_date
 
-        result = prompt_start_month(config={"start_month": True})
+        result = prompt_start_date(config={"start_date": True})
         self.assertIsNone(result)
 
-    @patch("builtins.input", return_value="5")
-    def test_prompt_start_month_config_null_prompts(self, mock_input: MagicMock):
-        from payday.prompts import prompt_start_month
+    @patch("builtins.input", return_value="2026-08-17")
+    def test_prompt_start_date_config_null_prompts(self, mock_input: MagicMock):
+        from payday.prompts import prompt_start_date
 
-        result = prompt_start_month(config={"start_month": None})
-        self.assertEqual(result, 5)
+        result = prompt_start_date(config={"start_date": None})
+        self.assertEqual(result, date(2026, 8, 17))
         mock_input.assert_called_once()
+
+    @patch("builtins.input", side_effect=["17/08/2026", "2026-08-17"])
+    @patch("sys.stdout", new_callable=StringIO)
+    def test_prompt_start_date_interactive_invalid_then_valid(self, mock_stdout: StringIO, mock_input: MagicMock):
+        from payday.prompts import prompt_start_date
+
+        result = prompt_start_date()
+        self.assertEqual(result, date(2026, 8, 17))
+        self.assertIn("Error: Enter a date as YYYY-MM-DD", mock_stdout.getvalue())
 
 
 class TestPromptExistingAmounts(unittest.TestCase):
     def test_prompt_existing_income_config(self):
-        result = prompt_existing_income(8, config={"existing_income": 30000})
+        result = prompt_existing_income(date(2026, 8, 1), config={"existing_income": 30000})
         self.assertEqual(result, 30000)
 
     def test_prompt_existing_income_config_true_default(self):
-        result = prompt_existing_income(8, config={"existing_income": True})
+        result = prompt_existing_income(date(2026, 8, 1), config={"existing_income": True})
         self.assertEqual(result, 0)
 
     @patch("sys.stdout", new_callable=StringIO)
     def test_prompt_existing_income_config_true_prints_message(self, mock_stdout: StringIO):
-        prompt_existing_income(8, config={"existing_income": True})
+        prompt_existing_income(date(2026, 8, 1), config={"existing_income": True})
         output = mock_stdout.getvalue()
         self.assertIn("Existing employment income already earned this tax year (£) [0]: 0", output)
 
     @patch("builtins.input", return_value="3000")
     def test_prompt_existing_income_config_null_prompts(self, mock_input: MagicMock):
-        result = prompt_existing_income(8, config={"existing_income": None})
+        result = prompt_existing_income(date(2026, 8, 1), config={"existing_income": None})
         self.assertEqual(result, 3000)
 
     def test_prompt_existing_dividends_config(self):
         from payday.prompts import prompt_existing_dividends
 
-        result = prompt_existing_dividends(8, config={"existing_dividends": 15000})
+        result = prompt_existing_dividends(date(2026, 8, 1), config={"existing_dividends": 15000})
         self.assertEqual(result, 15000)
 
     def test_prompt_existing_dividends_config_true_default(self):
         from payday.prompts import prompt_existing_dividends
 
-        result = prompt_existing_dividends(8, config={"existing_dividends": True})
+        result = prompt_existing_dividends(date(2026, 8, 1), config={"existing_dividends": True})
         self.assertEqual(result, 0)
 
     @patch("sys.stdout", new_callable=StringIO)
     def test_prompt_existing_dividends_config_true_prints_message(self, mock_stdout: StringIO):
         from payday.prompts import prompt_existing_dividends
 
-        prompt_existing_dividends(8, config={"existing_dividends": True})
+        prompt_existing_dividends(date(2026, 8, 1), config={"existing_dividends": True})
         output = mock_stdout.getvalue()
         self.assertIn("Existing dividends already received this tax year (£) [0]: 0", output)
 
@@ -212,28 +224,28 @@ class TestPromptExistingAmounts(unittest.TestCase):
     def test_prompt_existing_dividends_config_null_prompts(self, mock_input: MagicMock):
         from payday.prompts import prompt_existing_dividends
 
-        result = prompt_existing_dividends(8, config={"existing_dividends": None})
+        result = prompt_existing_dividends(date(2026, 8, 1), config={"existing_dividends": None})
         self.assertEqual(result, 5000)
 
     def test_prompt_existing_income_full_year_returns_zero(self):
-        """Full year (start_month=None) never prompts."""
+        """Full year (start_date=None) never prompts."""
         result = prompt_existing_income(None)
         self.assertEqual(result, 0)
 
     @patch("builtins.input", side_effect=["30000"])
     def test_prompt_existing_income_partial_year(self, mock_input: MagicMock):
         """Partial year prompts and returns entered value."""
-        result = prompt_existing_income(8)
+        result = prompt_existing_income(date(2026, 8, 1))
         self.assertEqual(result, 30000)
 
     @patch("builtins.input", side_effect=[""])
     def test_prompt_existing_income_defaults_to_zero(self, mock_input: MagicMock):
         """Partial year with empty input defaults to 0."""
-        result = prompt_existing_income(8)
+        result = prompt_existing_income(date(2026, 8, 1))
         self.assertEqual(result, 0)
 
     def test_prompt_existing_dividends_full_year_returns_zero(self):
-        """Full year (start_month=None) never prompts."""
+        """Full year (start_date=None) never prompts."""
         from payday.prompts import prompt_existing_dividends
 
         result = prompt_existing_dividends(None)
@@ -244,7 +256,7 @@ class TestPromptExistingAmounts(unittest.TestCase):
         """Partial year prompts and returns entered value."""
         from payday.prompts import prompt_existing_dividends
 
-        result = prompt_existing_dividends(8)
+        result = prompt_existing_dividends(date(2026, 8, 1))
         self.assertEqual(result, 15000)
 
     @patch("builtins.input", side_effect=[""])
@@ -252,7 +264,7 @@ class TestPromptExistingAmounts(unittest.TestCase):
         """Partial year with empty input defaults to 0."""
         from payday.prompts import prompt_existing_dividends
 
-        result = prompt_existing_dividends(8)
+        result = prompt_existing_dividends(date(2026, 8, 1))
         self.assertEqual(result, 0)
 
 
@@ -407,8 +419,8 @@ class TestPromptWorkingDays(unittest.TestCase):
     @patch("builtins.input", side_effect=["", ""])
     @patch("sys.stdout", new_callable=StringIO)
     def test_august_start_shows_period_specific_count(self, mock_stdout: StringIO, mock_input: MagicMock):
-        """Aug start: 170 available, -25 → 145 net."""
-        result, _ = prompt_working_days(8)
+        """1 Aug start: 170 available, -25 → 145 net."""
+        result, _ = prompt_working_days(date(2026, 8, 1))
         self.assertEqual(result, 145)
         output = mock_stdout.getvalue()
         self.assertIn("170", output)
@@ -425,7 +437,7 @@ class TestPromptWorkingDays(unittest.TestCase):
     @patch("sys.stdout", new_callable=StringIO)
     def test_march_start_clamps_to_one(self, mock_stdout: StringIO, mock_input: MagicMock):
         """March: 24 available, 25 days-off → net clamped to 1 (not 0)."""
-        result, days_off = prompt_working_days(3)
+        result, days_off = prompt_working_days(date(2027, 3, 1))
         self.assertEqual(result, 1)
         self.assertEqual(days_off, 25)
 

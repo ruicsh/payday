@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from datetime import date
 
 from payday.calculators.common import student_loan_steps, tapered_aa_step
 from payday.high_income_child_benefit_charge import apply_hicbc_inputs, hicbc_result_and_steps
@@ -61,13 +62,15 @@ class CalculationContext:
         ni_category: NI category letter.
         region: ``"scotland"`` for Scottish rates, or ``None``.
         period_label: Contract period label, when pro-rated.
-        start_month: Contract start month, when provided.
+        start_date: Contract start date, when provided.
         pension_method: Pension method.
         student_loan_plan: Undergraduate loan plan, or ``None``.
         postgraduate_loan: Whether a Postgraduate Loan applies.
         hicbc_result: High Income Child Benefit Charge result, or
             ``None``. Defaults to ``None`` at steps construction; the
             computed result is passed to ``build_inputs`` separately.
+        employer_pension_saving_charge: Annual PayStream Employer
+            Pension Saving charge. Defaults to 0.
         tax_year: Tax year whose rates apply.
     """
 
@@ -107,11 +110,12 @@ class CalculationContext:
     ni_category: NICategory
     region: CanonicalRegion | None
     period_label: str | None
-    start_month: int | None
+    start_date: date | None
     pension_method: PensionMethod
     student_loan_plan: StudentLoanPlan | None
     postgraduate_loan: bool
     hicbc_result: HICBCResult | None = None
+    employer_pension_saving_charge: int = 0
     tax_year: TaxYear = TAX_YEAR_2026_27
 
 
@@ -171,6 +175,8 @@ def build_steps_and_take_home(
                     -ctx.levy,
                     indent=1,
                 ),
+                StepLine("Employer Pension", -ctx.er_pension_contribution, indent=1),
+                StepLine("Employer Pension Saving", -ctx.employer_pension_saving_charge, indent=1),
                 StepLine("Gross Salary", ctx.gross, is_subtotal=True),
             ]
         else:
@@ -210,12 +216,16 @@ def build_steps_and_take_home(
                 indent=1,
             ),
             StepLine(
-                f"Employer Pension ({int(ctx.tax_year.pension_employer_rate * 100)}%)",
+                "Employer Pension"
+                if ctx.is_paystream
+                else f"Employer Pension ({int(ctx.tax_year.pension_employer_rate * 100)}%)",
                 -ctx.er_pension_contribution,
                 indent=1,
             ),
-            StepLine("Gross Salary", ctx.gross, is_subtotal=True),
         ]
+        if ctx.is_paystream:
+            steps.append(StepLine("Employer Pension Saving", -ctx.employer_pension_saving_charge, indent=1))
+        steps.append(StepLine("Gross Salary", ctx.gross, is_subtotal=True))
 
     steps += [
         StepLine(pa_label, -remaining_pa, indent=1),
@@ -283,8 +293,8 @@ def build_inputs(ctx: CalculationContext, hicbc_result: HICBCResult | None) -> I
         inputs["adjusted_income"] = ctx.aa_result.adjusted_income
     if ctx.region == "scotland":
         inputs["region"] = "scotland"
-    if ctx.period_label:
-        inputs["start_month"] = ctx.start_month
+    if ctx.period_label and ctx.start_date is not None:
+        inputs["start_date"] = ctx.start_date.isoformat()
         inputs["contract_months"] = ctx.months
         inputs["contract_period"] = ctx.period_label
     if ctx.existing_income:
@@ -295,6 +305,9 @@ def build_inputs(ctx: CalculationContext, hicbc_result: HICBCResult | None) -> I
         inputs["is_paystream"] = True
     if ctx.admin_charge:
         inputs["admin_charge"] = ctx.admin_charge
+    if ctx.er_pension_contribution and ctx.is_paystream:
+        inputs["employer_pension"] = ctx.er_pension_contribution
+        inputs["employer_pension_saving"] = ctx.employer_pension_saving_charge
     if ctx.pension_method == "net_pay":
         inputs["pension_method"] = "net_pay"
     if ctx.salary_sacrifice:

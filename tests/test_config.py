@@ -20,7 +20,7 @@ class TestLoadConfig(unittest.TestCase):
             "mode": "paye",
             "salary": 50000,
             "day_rate": None,
-            "start_month": None,
+            "start_date": None,
             "existing_income": None,
             "existing_dividends": None,
             "days_off": 25,
@@ -57,7 +57,7 @@ class TestLoadConfig(unittest.TestCase):
             self.assertEqual(result["mode"], "inside_ir35")
             self.assertEqual(result["day_rate"], 600)
             self.assertIsNone(result["salary"])
-            self.assertIsNone(result["start_month"])
+            self.assertIsNone(result["start_date"])
             self.assertIsNone(result["working_days"])
             self.assertIsNone(result["umbrella_margin"])
             self.assertIsNone(result["income_target"])
@@ -165,14 +165,38 @@ class TestLoadConfig(unittest.TestCase):
         finally:
             os.unlink(path)
 
-    def test_start_month_out_of_range(self):
-        data = {"mode": "paye", "start_month": 13}
+    def test_start_date_invalid_format(self):
+        data = {"mode": "paye", "start_date": "2026-13-45"}
         with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
             json.dump(data, f)
             path = f.name
         try:
             with self.assertRaises(ValueError):
                 load_config(path)
+        finally:
+            os.unlink(path)
+
+    def test_start_date_outside_tax_year(self):
+        for value in ("2026-04-05", "2027-04-06"):
+            data = {"mode": "paye", "start_date": value}
+            with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
+                json.dump(data, f)
+                path = f.name
+            try:
+                with self.assertRaises(ValueError):
+                    load_config(path)
+            finally:
+                os.unlink(path)
+
+    def test_start_date_valid(self):
+        data = {"mode": "inside_ir35", "start_date": "2026-08-17"}
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
+            json.dump(data, f)
+            path = f.name
+        try:
+            result = load_config(path)
+            assert result is not None
+            self.assertEqual(result["start_date"], "2026-08-17")
         finally:
             os.unlink(path)
 
@@ -281,7 +305,7 @@ class TestLoadConfig(unittest.TestCase):
     def test_true_accepted_for_fields_with_defaults(self):
         """JSON true (use default) is valid for fields that have a default."""
         fields_with_defaults = [
-            "start_month",
+            "start_date",
             "existing_income",
             "existing_dividends",
             "days_off",
@@ -313,7 +337,7 @@ class TestLoadConfig(unittest.TestCase):
     def test_false_rejected_for_non_boolean_fields(self):
         """JSON false should be rejected for all fields except salary_sacrifice_enabled."""
         fields = [
-            "start_month",
+            "start_date",
             "existing_income",
             "existing_dividends",
             "days_off",

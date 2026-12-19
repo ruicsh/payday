@@ -17,6 +17,7 @@ import json
 import os
 import tempfile
 import unittest
+from datetime import date
 from io import StringIO
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -175,7 +176,7 @@ class TestVATCalculator(FindMixin, unittest.TestCase):
         bd_partial = OutsideIR35Calculator.calculate(
             500,
             252,
-            start_month=8,
+            start_date=date(2026, 8, 1),
             effective_days=145,
             vat_registered=True,
             vat_scheme="flat_rate",
@@ -439,7 +440,7 @@ class TestVATCLI(unittest.TestCase):
         config = {
             "mode": "outside_ir35",
             "day_rate": 600,
-            "start_month": True,
+            "start_date": True,
             "existing_income": True,
             "existing_dividends": True,
             "days_off": 25,

@@ -1,4 +1,5 @@
 import unittest
+from datetime import date
 from io import StringIO
 from unittest.mock import MagicMock, patch
 
@@ -265,7 +266,7 @@ class TestPromptSalarySacrificeInteractive(unittest.TestCase):
     @patch("builtins.input", side_effect=["y", "4350"])
     def test_salary_sacrifice_partial_year(self, mock_input: MagicMock):
         """Partial-year contract: monthly sacrifice × contract months, not 12."""
-        result = prompt_salary_sacrifice(0, start_month=8)
+        result = prompt_salary_sacrifice(0, start_date=date(2026, 8, 1))
         self.assertEqual(result, 34800)  # 4350 × 8, not 4350 × 12
 
     @patch("builtins.input", side_effect=["y", "", ""])
@@ -367,7 +368,7 @@ class TestPromptSalarySacrificeInteractive(unittest.TestCase):
     @patch("sys.stdout", new_callable=StringIO)
     def test_salary_sacrifice_max_partial_year(self, mock_stdout: StringIO, mock_input: MagicMock):
         """Partial-year contract: annual max still 60k, monthly = 60k / contract_months."""
-        result = prompt_salary_sacrifice(150_000, mode="paye", start_month=8)
+        result = prompt_salary_sacrifice(150_000, mode="paye", start_date=date(2026, 8, 1))
         self.assertEqual(result, 60_000)
         output = mock_stdout.getvalue()
         self.assertIn("£7,500/mo", output)  # 60000 / 8 = 7500

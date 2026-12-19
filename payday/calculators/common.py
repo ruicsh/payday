@@ -110,10 +110,83 @@ def solve_gross_salary(budget: int, include_er_pension: bool = True, tax_year: T
     return round((budget - pension_cap_offset) / er_coeff)
 
 
+def paystream_ec_charges(gross: int, weeks: float, tax_year: TaxYear = TAX_YEAR_2026_27) -> tuple[int, int, int]:
+    """PayStream Employer Contribution pension charges for *gross*.
+
+    Employer pays the full auto-enrolment total (employee + employer
+    rates, currently 8%) of weekly qualifying earnings; the umbrella
+    retains Employer Pension Saving at employer NI + levy rates on the
+    pension (PayStream "Pension Arrangement Comparison").
+
+    Args:
+        gross: Contract gross salary (£) over *weeks*.
+        weeks: Contract length in weeks.
+        tax_year: Tax year whose limits/rates apply.
+
+    Returns:
+        Tuple ``(pension, saving, qualifying_earnings)``, annual contract
+        amounts rounded from weekly pennies.
+    """
+    if weeks <= 0 or gross <= 0:
+        return 0, 0, 0
+    weekly_gross = gross / weeks
+    trigger_week = tax_year.pension_trigger / 52
+    if weekly_gross <= trigger_week:
+        return 0, 0, 0
+    lel_week = tax_year.pension_qualifying_lower_limit / 52
+    uel_week = tax_year.pension_qualifying_upper_limit / 52
+    qe_week = max(0.0, min(weekly_gross, uel_week) - lel_week)
+    ec_rate = tax_year.pension_employee_rate + tax_year.pension_employer_rate
+    pension_week = round(qe_week * ec_rate, 2)
+    saving_rate = tax_year.ni_employer_rate + tax_year.apprenticeship_levy_rate
+    saving_week = round(pension_week * saving_rate, 2)
+    return round(pension_week * weeks), round(saving_week * weeks), round(qe_week * weeks)
+
+
+def paystream_ec_max_charges(weeks: float, tax_year: TaxYear = TAX_YEAR_2026_27) -> tuple[int, int, int]:
+    """Maximum PayStream EC charges (at the weekly QE cap) for *weeks*.
+
+    Args:
+        weeks: Contract length in weeks.
+        tax_year: Tax year whose limits/rates apply.
+
+    Returns:
+        Tuple ``(pension, saving, qualifying_earnings)`` at the cap.
+    """
+    if weeks <= 0:
+        return 0, 0, 0
+    cap_gross = round(tax_year.pension_qualifying_upper_limit / 52 * weeks)
+    return paystream_ec_charges(cap_gross, weeks, tax_year=tax_year)
+
+
+def solve_paystream_gross(budget: int, weeks: float, tax_year: TaxYear = TAX_YEAR_2026_27) -> int:
+    """Gross salary from *budget* before EC pension/saving charges.
+
+    Fixed-point solve: pension depends on gross, gross depends on pension.
+
+    Args:
+        budget: Budget for gross plus employer costs, before EC pension.
+        weeks: Contract length in weeks (0 = no EC pension).
+        tax_year: Tax year whose rates apply.
+
+    Returns:
+        Gross salary (£) fitting within *budget* after pension charges.
+    """
+    gross = solve_gross_salary(budget, include_er_pension=False, tax_year=tax_year)
+    for _ in range(8):
+        pension, saving, _qe = paystream_ec_charges(gross, weeks, tax_year=tax_year)
+        new_gross = solve_gross_salary(max(0, budget - pension - saving), include_er_pension=False, tax_year=tax_year)
+        if new_gross == gross:
+            break
+        gross = new_gross
+    return gross
+
+
 def paystream_max_pension(
     annual_assignment: int,
     annual_margin: int,
     admin_charge: int,
+    weeks: float = 0,
     other_income: float = 0,
     existing_income: float = 0,
     existing_dividends: float = 0,
@@ -123,8 +196,9 @@ def paystream_max_pension(
     """Canonical PayStream taper cap — shared by calculator and CLI.
 
     PayStream: threshold(p) = gross(p) + p + other + existing,
-    adjusted(p) = threshold(p) (sacrifice counted once), where gross(p)
-    solves assignment - p - margin - admin = gross + ER NI + Levy.
+    adjusted(p) = threshold(p) + employer pension (sacrifice counted
+    once), where gross(p) solves assignment - p - margin - admin
+    - employer pension - saving = gross + ER NI + Levy.
 
     Keeping this in one place prevents CLI/calculator drift.
 
@@ -134,6 +208,8 @@ def paystream_max_pension(
         annual_margin: Annual umbrella margin deducted from the
             assignment.
         admin_charge: Annual PayStream salary-sacrifice admin charge.
+        weeks: Contract weeks for the EC pension charge. Defaults to 0
+            (no pension charge).
         other_income: Other taxable income included in threshold
             income. Defaults to 0.
         existing_income: Income already earned this tax year, included
@@ -166,9 +242,8 @@ def paystream_max_pension(
         """
         g = gross_cache.get(p)
         if g is None:
-            sac_budget = annual_assignment - p - annual_margin - admin_charge
-            sac_budget = max(sac_budget, 0)
-            g = solve_gross_salary(sac_budget, include_er_pension=False, tax_year=tax_year)
+            sac_budget = max(0, annual_assignment - p - annual_margin - admin_charge)
+            g = solve_paystream_gross(sac_budget, weeks, tax_year=tax_year)
             gross_cache[p] = g
         return round(g + p + other_income + existing_income + existing_dividends)
 
@@ -181,10 +256,11 @@ def paystream_max_pension(
         Returns:
             Adjusted income, equal to threshold income.
         """
-        # Adjusted = threshold for salary sacrifice: net income plus the
-        # sacrificed pension input equals threshold income (the sacrifice
-        # is already added back there), so it is not added a second time.
-        return _thr(p)
+        # Adjusted = threshold plus the employer pension input (the
+        # sacrifice is already added back in threshold, counted once).
+        _thr(p)
+        pension_charge = paystream_ec_charges(gross_cache[p], weeks, tax_year=tax_year)[0]
+        return _thr(p) + pension_charge
 
     return find_max_pension_for_funcs(_thr, _adj, cap=cap, tax_year=tax_year)
 
@@ -195,6 +271,7 @@ def tapered_sacrifice_cap_inside_ir35(
     *,
     is_paystream: bool = False,
     admin_charge: int = 0,
+    weeks: float = 0,
     other_income: float = 0,
     existing_income: float = 0,
     existing_dividends: float = 0,
@@ -215,6 +292,8 @@ def tapered_sacrifice_cap_inside_ir35(
         is_paystream: Whether the PayStream model applies. Defaults
             to False.
         admin_charge: Annual PayStream admin charge. Defaults to 0.
+        weeks: Contract weeks for the PayStream EC pension. Defaults
+            to 0 (no pension charge).
         other_income: Other taxable income included in threshold
             income. Defaults to 0.
         existing_income: Income already earned this tax year, included
@@ -235,6 +314,7 @@ def tapered_sacrifice_cap_inside_ir35(
             annual_assignment,
             annual_margin,
             admin_charge,
+            weeks=weeks,
             other_income=other_income,
             existing_income=existing_income,
             existing_dividends=existing_dividends,

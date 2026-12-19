@@ -4,7 +4,8 @@ from pathlib import Path
 from typing import Any, NoReturn, cast
 
 from payday.constants import VALID_NI_CATEGORIES, VALID_PENSION_METHODS
-from payday.tax_years import TAX_YEARS
+from payday.tax_year import parse_start_date, validate_start_date
+from payday.tax_years import DEFAULT_TAX_YEAR, TAX_YEARS
 
 # Validated config file contents. load_config checks every key/value
 # against FIELD_TYPES below; values stay heterogeneous across fields.
@@ -31,7 +32,7 @@ FIELD_TYPES = {
     "mode": (str, int),
     "salary": (int, type(None)),
     "day_rate": (int, type(None)),
-    "start_month": (int, bool, type(None)),
+    "start_date": (str, bool, type(None)),
     "existing_income": (float, int, bool, type(None)),
     "existing_dividends": (float, int, bool, type(None)),
     "existing_self_employment": (float, int, bool, type(None)),
@@ -92,9 +93,9 @@ def _validate_field(key: str, value: Any) -> None:
     Raises:
         ValueError: If the value has the wrong type, is a boolean where
             a numeric or boolean value is not allowed, or fails the
-            field-specific range or allowed-value check (mode, month,
-            income amounts, sacrifice keywords, region, loan plan, VAT
-            scheme or rate, pension method, or NI category).
+            field-specific range or allowed-value check (mode, start-date
+            format, income amounts, sacrifice keywords, region, loan
+            plan, VAT scheme or rate, pension method, or NI category).
     """
 
     allowed = FIELD_TYPES[key]
@@ -102,6 +103,7 @@ def _validate_field(key: str, value: Any) -> None:
         return
     _validate_value_type(key, value, allowed)
     _validate_mode(key, value)
+    _validate_start_date(key, value)
     _validate_salary_sacrifice(key, value)
     _validate_existing_amounts(key, value)
     _validate_int_range(key, value)
@@ -178,6 +180,25 @@ def _validate_mode(key: str, value: Any) -> None:
         raise ValueError(f"'mode': must be 1, 2, 3, or 4, got {value}")
 
 
+def _validate_start_date(key: str, value: Any) -> None:
+    """Validate the ``start_date`` field format.
+
+    Args:
+        key: Config field name; only ``"start_date"`` is checked.
+        value: Value supplied for ``key`` in the config file.
+
+    Raises:
+        ValueError: If ``value`` is a string that is not a valid
+            zero-padded ``YYYY-MM-DD`` date. (Range against the
+            selected tax year is checked in ``load_config`` once the
+            ``tax_year`` field is known.)
+    """
+
+    if key != "start_date" or not isinstance(value, str):
+        return
+    parse_start_date(value)
+
+
 def _validate_salary_sacrifice(key: str, value: Any) -> None:
     """Validate a salary sacrifice field value.
 
@@ -227,7 +248,7 @@ def _validate_existing_amounts(key: str, value: Any) -> None:
 
 
 def _validate_int_range(key: str, value: Any) -> None:
-    """Validate integer range rules for month and count config fields.
+    """Validate integer range rules for count config fields.
 
     Args:
         key: Config field name.
@@ -235,16 +256,11 @@ def _validate_int_range(key: str, value: Any) -> None:
 
     Raises:
         ValueError: If ``value`` is out of range for ``key``:
-            ``start_month`` outside 1-12, ``working_days``,
-            ``income_target``, or ``num_children`` below 1, or
-            ``days_off`` or ``umbrella_margin`` below 0.
+            ``working_days``, ``income_target``, or ``num_children``
+            below 1, or ``days_off`` or ``umbrella_margin`` below 0.
     """
 
-    if key == "start_month" and isinstance(value, int) and not isinstance(value, bool):
-        if not (1 <= value <= 12):
-            raise ValueError(f"'start_month': must be 1-12 or null, got {value}")
-
-    elif key == "days_off" and isinstance(value, int) and not isinstance(value, bool):
+    if key == "days_off" and isinstance(value, int) and not isinstance(value, bool):
         if value < 0:
             raise ValueError(f"'days_off': must be >= 0, got {value}")
 
@@ -411,6 +427,12 @@ def load_config(path: str) -> ConfigDict | None:
             raise ValueError(f"Unknown config key: '{key}'")
         _validate_field(key, raw_dict[key])
         config[key] = raw_dict[key]
+
+    start_date_value = config.get("start_date")
+    if isinstance(start_date_value, str):
+        tax_year_label = config.get("tax_year")
+        tax_year = TAX_YEARS[tax_year_label] if isinstance(tax_year_label, str) else DEFAULT_TAX_YEAR
+        validate_start_date(parse_start_date(start_date_value), tax_year)
 
     if config.get("monthly_salary_sacrifice") is not None and config.get("daily_salary_sacrifice") is not None:
         raise ValueError("set either 'monthly_salary_sacrifice' or 'daily_salary_sacrifice', not both")

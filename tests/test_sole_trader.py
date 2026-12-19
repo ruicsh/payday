@@ -1,4 +1,5 @@
 import unittest
+from datetime import date
 from typing import NoReturn
 
 from payday.calculators.sole_trader import SoleTraderCalculator
@@ -189,16 +190,17 @@ class TestSoleTraderCalculator(unittest.TestCase):
         self.assertGreater(with_emp.income_tax.total_tax, base.income_tax.total_tax)
 
     def test_partial_year_august_start(self):
-        b = SoleTraderCalculator.calculate(500, 240, start_month=8)
-        self.assertEqual(b.inputs["start_month"], 8)
+        # 1 Aug → 170 working days Aug–Apr of 252 → 240*170/252 = 162 days
+        b = SoleTraderCalculator.calculate(500, 240, start_date=date(2026, 8, 1))
+        self.assertEqual(b.inputs["start_date"], "2026-08-01")
         self.assertEqual(b.inputs["contract_months"], 8)
-        self.assertEqual(b.inputs["effective_working_days"], 160)
-        self.assertEqual(b.inputs["contract_period"], "Aug 2026–Apr 2027 (8 months)")
-        self.assertEqual(self._find_step(b, "Turnover").amount, 80_000)
-        self.assertEqual(b.display_take_home, round(b.annual_take_home / 160 * 20))
+        self.assertEqual(b.inputs["effective_working_days"], 162)
+        self.assertEqual(b.inputs["contract_period"], "1 Aug 2026–5 Apr 2027 (8 months)")
+        self.assertEqual(self._find_step(b, "Turnover").amount, 81_000)
+        self.assertEqual(b.display_take_home, round(b.annual_take_home / 162 * 20))
 
     def test_effective_days_overrides_prorated(self):
-        b = SoleTraderCalculator.calculate(500, 240, start_month=8, effective_days=170)
+        b = SoleTraderCalculator.calculate(500, 240, start_date=date(2026, 8, 1), effective_days=170)
         self.assertEqual(b.inputs["effective_working_days"], 170)
         self.assertEqual(self._find_step(b, "Turnover").amount, 85_000)
 
@@ -224,15 +226,15 @@ class TestSoleTraderCalculator(unittest.TestCase):
         b = SoleTraderCalculator.calculate(
             500,
             240,
-            start_month=8,
+            start_date=date(2026, 8, 1),
             existing_income=10_000,
             existing_self_employment=5_000,
             business_expenses=10_000,
             personal_pension=5_000,
         )
-        # turnover 500*160=80k, trading 70k; RAS pension does not reduce
-        # taxable income, so year_taxable = 70k+10k+5k existing = 85k
-        self.assertEqual(b.year_taxable_income, 85_000)
+        # turnover 500*162=81k, trading 71k; RAS pension does not reduce
+        # taxable income, so year_taxable = 71k+10k+5k existing = 86k
+        self.assertEqual(b.year_taxable_income, 86_000)
 
     def test_scotland_region(self):
         rUK = SoleTraderCalculator.calculate(500, 240)
@@ -355,7 +357,7 @@ class TestSoleTraderCLI(unittest.TestCase):
                 "day_rate": 400,
                 "business_expenses": 2000,
                 "personal_pension": 3000,
-                "start_month": True,
+                "start_date": True,
                 "existing_income": True,
                 "existing_self_employment": True,
                 "days_off": 25,

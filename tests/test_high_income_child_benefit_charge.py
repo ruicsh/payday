@@ -577,8 +577,8 @@ class TestCLIHICBC(unittest.TestCase):
             "has_child_benefit": True,
         }
         # needs one input for cap prompt? No, income_target explicit → no cap prompt
-        # But start_month absent will trigger prompt? Provide start_month to avoid
-        config["start_month"] = True
+        # But start_date absent will trigger prompt? Provide start_date to avoid
+        config["start_date"] = True
         with patch("builtins.input", return_value="n"):
             run_once(config)
         mock_calc.assert_called_once()

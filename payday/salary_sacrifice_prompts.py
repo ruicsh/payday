@@ -3,9 +3,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from typing import cast
 
-from payday.calculators.common import tapered_sacrifice_cap_inside_ir35, tapered_sacrifice_cap_paye
+from payday.calculators.common import (
+    paystream_ec_charges,
+    solve_paystream_gross,
+    tapered_sacrifice_cap_inside_ir35,
+    tapered_sacrifice_cap_paye,
+)
 from payday.calculators.optimal_sacrifice import (
     calc_optimal_sacrifice_inside_ir35,
     calc_optimal_sacrifice_paye,
@@ -14,7 +20,7 @@ from payday.config import ConfigDict
 from payday.formatters import format_gbp
 from payday.high_income_child_benefit_charge import recommended_ani_cap
 from payday.prompts import prompt_int
-from payday.tax_year import months_in_tax_year
+from payday.tax_year import months_in_tax_year_from
 from payday.tax_years import TAX_YEAR_2026_27, TaxYear
 
 
@@ -53,6 +59,7 @@ def _max_sacrifice(
     mode: str,
     annual_margin: int = 0,
     admin_charge: int = 0,
+    paystream_weeks: float = 0,
     tapered_max: int | None = None,
     tax_year: TaxYear = TAX_YEAR_2026_27,
 ) -> int:
@@ -70,6 +77,8 @@ def _max_sacrifice(
             the budget cap (Inside IR35 only).
         admin_charge: Annual admin charge (£) deducted from the budget
             cap (Inside IR35 only).
+        paystream_weeks: Contract weeks for the PayStream EC pension
+            charge (Inside IR35 only). Defaults to 0.
         tapered_max: Tapered Annual Allowance cap for this earner
             (£/yr), or ``None`` for the standard £60k cap.
         tax_year: Tax year whose Annual Allowance applies when
@@ -83,7 +92,9 @@ def _max_sacrifice(
     if mode == "paye":
         return min(gross, cap)
     if mode == "inside_ir35":
-        max_within_budget = max(0, gross - annual_margin - admin_charge - 1)
+        ref_gross = solve_paystream_gross(gross - annual_margin - admin_charge, paystream_weeks, tax_year=tax_year)
+        pension_total = sum(paystream_ec_charges(ref_gross, paystream_weeks, tax_year=tax_year)[:2])
+        max_within_budget = max(0, gross - annual_margin - admin_charge - pension_total - 1)
         return min(max_within_budget, cap)
     return 0
 
@@ -97,6 +108,7 @@ def _tapered_sacrifice_cap(
     existing_dividends: float = 0,
     annual_margin: int = 0,
     admin_charge: int = 0,
+    paystream_weeks: float = 0,
     is_paystream: bool = False,
     tax_year: TaxYear = TAX_YEAR_2026_27,
 ) -> int:
@@ -133,6 +145,7 @@ def _tapered_sacrifice_cap(
             annual_margin,
             is_paystream=is_paystream,
             admin_charge=admin_charge,
+            weeks=paystream_weeks,
             other_income=other_income,
             existing_income=existing_income,
             existing_dividends=existing_dividends,
@@ -149,6 +162,7 @@ def _calc_auto_sacrifice(
     *,
     annual_margin: int = 0,
     admin_charge: int = 0,
+    paystream_weeks: float = 0,
     existing_income: float = 0,
     existing_dividends: float = 0,
     other_income: float = 0,
@@ -186,6 +200,7 @@ def _calc_auto_sacrifice(
             existing_dividends=existing_dividends,
             other_income=other_income,
             admin_charge=admin_charge,
+            weeks=paystream_weeks,
             tax_year=tax_year,
         )
     return 0
@@ -198,6 +213,7 @@ def _calc_auto_sacrifice_capped_to_taper(
     *,
     annual_margin: int = 0,
     admin_charge: int = 0,
+    paystream_weeks: float = 0,
     existing_income: float = 0,
     existing_dividends: float = 0,
     other_income: float = 0,
@@ -233,6 +249,7 @@ def _calc_auto_sacrifice_capped_to_taper(
         cap,
         annual_margin=annual_margin,
         admin_charge=admin_charge,
+        paystream_weeks=paystream_weeks,
         existing_income=existing_income,
         existing_dividends=existing_dividends,
         other_income=other_income,
@@ -253,8 +270,9 @@ def _config_fixed_sacrifice_choice(
     mode: str,
     annual_margin: int,
     admin_charge: int,
-    tapered_max: int,
-    per_period: int | None,
+    paystream_weeks: float = 0,
+    tapered_max: int = 0,
+    per_period: int | None = None,
     tax_year: TaxYear = TAX_YEAR_2026_27,
 ) -> SacrificeChoice:
     """Resolve a fixed per-period amount from config to an annual sacrifice.
@@ -298,6 +316,7 @@ def _config_fixed_sacrifice_choice(
             mode,
             annual_margin,
             admin_charge,
+            paystream_weeks=paystream_weeks,
             tapered_max=tapered_max,
             tax_year=tax_year,
         )
@@ -322,9 +341,10 @@ def _config_max_sacrifice_choice(
     *,
     annual_margin: int,
     admin_charge: int,
-    tapered_max: int,
-    frequency: str,
-    auto_no_target: bool,
+    paystream_weeks: float = 0,
+    tapered_max: int = 0,
+    frequency: str = "monthly",
+    auto_no_target: bool = False,
     tax_year: TaxYear = TAX_YEAR_2026_27,
 ) -> SacrificeChoice:
     """Resolve a config ``"max"``/no-target auto sacrifice to the maximum.
@@ -347,7 +367,15 @@ def _config_max_sacrifice_choice(
         ``frequency``.
     """
     label = "Daily" if frequency == "daily" else "Monthly"
-    result = _max_sacrifice(gross, mode, annual_margin, admin_charge, tapered_max=tapered_max, tax_year=tax_year)
+    result = _max_sacrifice(
+        gross,
+        mode,
+        annual_margin,
+        admin_charge,
+        paystream_weeks=paystream_weeks,
+        tapered_max=tapered_max,
+        tax_year=tax_year,
+    )
     if auto_no_target:
         print(f"{label} salary sacrifice [ENTER=auto, or 'max'] (£): auto")
         print("Income target: none (maxing pension)")
@@ -391,11 +419,12 @@ def _config_auto_sacrifice_choice(
     *,
     annual_margin: int,
     admin_charge: int,
-    existing_income: float,
-    existing_dividends: float,
-    other_income: float,
-    tapered_max: int,
-    frequency: str,
+    paystream_weeks: float = 0,
+    existing_income: float = 0,
+    existing_dividends: float = 0,
+    other_income: float = 0,
+    tapered_max: int = 0,
+    frequency: str = "monthly",
     tax_year: TaxYear = TAX_YEAR_2026_27,
 ) -> SacrificeChoice:
     """Resolve a config ``"auto"`` sacrifice targeted at *cap*.
@@ -428,6 +457,7 @@ def _config_auto_sacrifice_choice(
         cap,
         annual_margin=annual_margin,
         admin_charge=admin_charge,
+        paystream_weeks=paystream_weeks,
         existing_income=existing_income,
         existing_dividends=existing_dividends,
         other_income=other_income,
@@ -484,10 +514,11 @@ def _interactive_max_sacrifice_choice(
     *,
     annual_margin: int,
     admin_charge: int,
-    tapered_max: int,
-    frequency: str,
-    working_days: int | None,
-    contract_months: int,
+    paystream_weeks: float = 0,
+    tapered_max: int = 0,
+    frequency: str = "monthly",
+    working_days: int | None = None,
+    contract_months: int = 12,
     tax_year: TaxYear = TAX_YEAR_2026_27,
 ) -> SacrificeChoice:
     """Resolve an interactive ``max`` amount entry to the maximum sacrifice.
@@ -511,7 +542,13 @@ def _interactive_max_sacrifice_choice(
         ``frequency``.
     """
     annual_sacrifice = _max_sacrifice(
-        gross, mode, annual_margin, admin_charge, tapered_max=tapered_max, tax_year=tax_year
+        gross,
+        mode,
+        annual_margin,
+        admin_charge,
+        paystream_weeks=paystream_weeks,
+        tapered_max=tapered_max,
+        tax_year=tax_year,
     )
     if tapered_max < tax_year.annual_allowance:
         print(f"Note: Maximum sacrifice capped to tapered Annual Allowance £{tapered_max:,}/yr.")
@@ -532,10 +569,11 @@ def _interactive_fixed_sacrifice_choice(
     mode: str,
     annual_margin: int,
     admin_charge: int,
-    tapered_max: int,
-    frequency: str,
-    working_days: int | None,
-    contract_months: int,
+    paystream_weeks: float = 0,
+    tapered_max: int = 0,
+    frequency: str = "monthly",
+    working_days: int | None = None,
+    contract_months: int = 12,
     tax_year: TaxYear = TAX_YEAR_2026_27,
 ) -> SacrificeChoice | None:
     """Resolve an interactive fixed amount entry to an annual sacrifice.
@@ -593,7 +631,15 @@ def _interactive_fixed_sacrifice_choice(
                     print(f"      (tapered Annual Allowance £{tapered_max:,})")
             annual = tapered_max
         ceiling = (
-            _max_sacrifice(gross, mode, annual_margin, admin_charge, tapered_max=tapered_max, tax_year=tax_year)
+            _max_sacrifice(
+                gross,
+                mode,
+                annual_margin,
+                admin_charge,
+                paystream_weeks=paystream_weeks,
+                tapered_max=tapered_max,
+                tax_year=tax_year,
+            )
             if mode == "inside_ir35"
             else annual
         )
@@ -667,12 +713,13 @@ class _SacrificePromptContext:
             for the auto target (Child Benefit-aware), computed once
             in ``prompt_salary_sacrifice``.
         mode: Calculation mode: ``"paye"`` or ``"inside_ir35"``.
-        start_month: Contract start month, or ``None`` for a full tax
+        start_date: Contract start date, or ``None`` for a full tax
             year. Determines contract months for a monthly sacrifice.
         working_days: Net working days in the contract period; required
             to convert a daily sacrifice to an annual amount.
         annual_margin: Annualised umbrella margin (£) (Inside IR35 only).
         admin_charge: Annual admin charge (£) (Inside IR35 only).
+        paystream_weeks: Contract weeks for the PayStream EC pension.
         is_paystream: Whether the umbrella is PayStream. In config mode,
             a daily sacrifice requires PayStream.
         existing_income: Employment income already earned this tax
@@ -695,10 +742,11 @@ class _SacrificePromptContext:
     tapered_max: int
     effective_default_cap: int
     mode: str = "paye"
-    start_month: int | None = None
+    start_date: date | None = None
     working_days: int | None = None
     annual_margin: int = 0
     admin_charge: int = 0
+    paystream_weeks: float = 0
     is_paystream: bool = False
     existing_income: float = 0
     existing_dividends: float = 0
@@ -740,7 +788,7 @@ def _resolve_config_sacrifice(ctx: _SacrificePromptContext) -> SacrificeChoice |
         if not config.get("salary_sacrifice_enabled"):
             return SacrificeChoice(0, "monthly")
 
-        contract_months = 12 if ctx.start_month is None else months_in_tax_year(ctx.start_month)
+        contract_months = 12 if ctx.start_date is None else months_in_tax_year_from(ctx.start_date)
 
         ds = config.get("daily_salary_sacrifice")
         ms = config.get("monthly_salary_sacrifice")
@@ -767,6 +815,7 @@ def _resolve_config_sacrifice(ctx: _SacrificePromptContext) -> SacrificeChoice |
                     mode=ctx.mode,
                     annual_margin=ctx.annual_margin,
                     admin_charge=ctx.admin_charge,
+                    paystream_weeks=ctx.paystream_weeks,
                     tapered_max=ctx.tapered_max,
                     per_period=per_period,
                     tax_year=ctx.tax_year,
@@ -778,6 +827,7 @@ def _resolve_config_sacrifice(ctx: _SacrificePromptContext) -> SacrificeChoice |
                 ctx.mode,
                 annual_margin=ctx.annual_margin,
                 admin_charge=ctx.admin_charge,
+                paystream_weeks=ctx.paystream_weeks,
                 tapered_max=ctx.tapered_max,
                 frequency=frequency,
                 auto_no_target=False,
@@ -792,6 +842,7 @@ def _resolve_config_sacrifice(ctx: _SacrificePromptContext) -> SacrificeChoice |
                     ctx.mode,
                     annual_margin=ctx.annual_margin,
                     admin_charge=ctx.admin_charge,
+                    paystream_weeks=ctx.paystream_weeks,
                     tapered_max=ctx.tapered_max,
                     frequency=frequency,
                     auto_no_target=True,
@@ -804,6 +855,7 @@ def _resolve_config_sacrifice(ctx: _SacrificePromptContext) -> SacrificeChoice |
                 cap,
                 annual_margin=ctx.annual_margin,
                 admin_charge=ctx.admin_charge,
+                paystream_weeks=ctx.paystream_weeks,
                 existing_income=ctx.existing_income,
                 existing_dividends=ctx.existing_dividends,
                 other_income=ctx.other_income,
@@ -835,7 +887,7 @@ def _run_interactive_sacrifice(ctx: _SacrificePromptContext) -> SacrificeChoice:
     answer = input("Would you like to make a salary sacrifice for a personal pension? [y/N]: ").strip().lower()
     if answer != "y":
         return SacrificeChoice(0, "monthly")
-    contract_months = 12 if ctx.start_month is None else months_in_tax_year(ctx.start_month)
+    contract_months = 12 if ctx.start_date is None else months_in_tax_year_from(ctx.start_date)
 
     frequency = _prompt_sacrifice_frequency(ctx.mode, ctx.working_days)
 
@@ -857,6 +909,7 @@ def _run_interactive_sacrifice(ctx: _SacrificePromptContext) -> SacrificeChoice:
                 cap,
                 annual_margin=ctx.annual_margin,
                 admin_charge=ctx.admin_charge,
+                paystream_weeks=ctx.paystream_weeks,
                 existing_income=ctx.existing_income,
                 existing_dividends=ctx.existing_dividends,
                 other_income=ctx.other_income,
@@ -887,6 +940,7 @@ def _run_interactive_sacrifice(ctx: _SacrificePromptContext) -> SacrificeChoice:
                 ctx.mode,
                 annual_margin=ctx.annual_margin,
                 admin_charge=ctx.admin_charge,
+                paystream_weeks=ctx.paystream_weeks,
                 tapered_max=ctx.tapered_max,
                 frequency=frequency,
                 working_days=ctx.working_days,
@@ -914,7 +968,7 @@ def prompt_salary_sacrifice(
     gross: int,
     *,
     mode: str = "paye",
-    start_month: int | None = None,
+    start_date: date | None = None,
     working_days: int | None = None,
     annual_margin: int = 0,
     admin_charge: int = 0,
@@ -944,12 +998,13 @@ def prompt_salary_sacrifice(
     Args:
         gross: Gross annual pay/assignment (£) bounding the sacrifice.
         mode: Calculation mode: ``"paye"`` (default) or ``"inside_ir35"``.
-        start_month: Contract start month, or ``None`` for a full tax
+        start_date: Contract start date, or ``None`` for a full tax
             year. Determines contract months for a monthly sacrifice.
         working_days: Net working days in the contract period; required
             to convert a daily sacrifice to an annual amount.
         annual_margin: Annualised umbrella margin (£) (Inside IR35 only).
         admin_charge: Annual admin charge (£) (Inside IR35 only).
+        paystream_weeks: Contract weeks for the PayStream EC pension.
         is_paystream: Whether the umbrella is PayStream. In config mode,
             a daily sacrifice requires PayStream.
         existing_income: Employment income already earned this tax
@@ -981,6 +1036,7 @@ def prompt_salary_sacrifice(
             config amount is negative; or if a daily sacrifice has no
             ``working_days`` to convert it to annual.
     """
+    paystream_weeks = working_days / 5 if is_paystream and working_days else 0
     tapered_max = _tapered_sacrifice_cap(
         gross,
         mode,
@@ -989,6 +1045,7 @@ def prompt_salary_sacrifice(
         existing_dividends=existing_dividends,
         annual_margin=annual_margin,
         admin_charge=admin_charge,
+        paystream_weeks=paystream_weeks,
         is_paystream=is_paystream,
         tax_year=tax_year,
     )
@@ -1000,10 +1057,11 @@ def prompt_salary_sacrifice(
         tapered_max=tapered_max,
         effective_default_cap=effective_default_cap,
         mode=mode,
-        start_month=start_month,
+        start_date=start_date,
         working_days=working_days,
         annual_margin=annual_margin,
         admin_charge=admin_charge,
+        paystream_weeks=paystream_weeks,
         is_paystream=is_paystream,
         existing_income=existing_income,
         existing_dividends=existing_dividends,

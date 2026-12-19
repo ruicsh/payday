@@ -459,7 +459,7 @@ class TestOutsideIR35CLI(unittest.TestCase):
         config = {
             "mode": "outside_ir35",
             "day_rate": 600,
-            "start_month": True,
+            "start_date": True,
             "existing_income": True,
             "existing_dividends": True,
             "days_off": 25,

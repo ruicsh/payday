@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from datetime import date
 
 from payday.annual_allowance import calc_annual_allowance
 from payday.calculators.common import student_loan_results, student_loan_steps, tapered_aa_step
@@ -73,7 +74,7 @@ class CalculationContext:
         vat_registered: Whether VAT modelling is enabled.
         vat_scheme: VAT scheme, when provided.
         period_label: Contract period label, when pro-rated.
-        start_month: Contract start month, when provided.
+        start_date: Contract start date, when provided.
         months: Contract months used for pro-rating.
         effective_days: Effective (pro-rated) working days used for
             the 20-day take-home figure.
@@ -115,7 +116,7 @@ class CalculationContext:
     vat_registered: bool
     vat_scheme: VatScheme | None
     period_label: str | None
-    start_month: int | None
+    start_date: date | None
     months: int
     effective_days: int
     net_dividends: int = 0
@@ -334,8 +335,8 @@ def build_inputs(
             inputs["vat_profit"] = ctx.vat_profit
     if ctx.region == "scotland":
         inputs["region"] = "scotland"
-    if ctx.period_label:
-        inputs["start_month"] = ctx.start_month
+    if ctx.period_label and ctx.start_date is not None:
+        inputs["start_date"] = ctx.start_date.isoformat()
         inputs["contract_months"] = ctx.months
         inputs["contract_period"] = ctx.period_label
     if ctx.existing_income:

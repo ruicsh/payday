@@ -1,4 +1,5 @@
 import unittest
+from datetime import date
 
 from payday.calculators.outside_ir35 import OutsideIR35Calculator
 from payday.constants import PERSONAL_ALLOWANCE
@@ -97,22 +98,23 @@ class TestOutsideIR35Calculator(unittest.TestCase):
         self.assertEqual(breakdown.corporation_tax.marginal_relief, 0)
 
     def test_partial_year_august_start(self):
-        # £500/day, 240 days/yr, start Aug → 8 months → 160 days
-        breakdown = OutsideIR35Calculator.calculate(500, 240, start_month=8)
+        # £500/day, 240 days/yr, start 1 Aug → 8 months touched,
+        # 170 working days Aug–Apr of 252 → 240*170/252 = 162 days
+        breakdown = OutsideIR35Calculator.calculate(500, 240, start_date=date(2026, 8, 1))
 
-        self.assertEqual(breakdown.inputs["start_month"], 8)
+        self.assertEqual(breakdown.inputs["start_date"], "2026-08-01")
         self.assertEqual(breakdown.inputs["contract_months"], 8)
-        self.assertEqual(breakdown.inputs["effective_working_days"], 160)
-        self.assertEqual(breakdown.inputs["contract_period"], "Aug 2026–Apr 2027 (8 months)")
+        self.assertEqual(breakdown.inputs["effective_working_days"], 162)
+        self.assertEqual(breakdown.inputs["contract_period"], "1 Aug 2026–5 Apr 2027 (8 months)")
 
-        # Revenue = 500 * 160 = 80000 (vs 120000)
-        self.assertEqual(self._find_step(breakdown, "Company Revenue").amount, 80000)
+        # Revenue = 500 * 162 = 81000 (vs 120000)
+        self.assertEqual(self._find_step(breakdown, "Company Revenue").amount, 81000)
 
-        expected_display = round(breakdown.annual_take_home / 160 * 20)
+        expected_display = round(breakdown.annual_take_home / 162 * 20)
         self.assertEqual(breakdown.display_take_home, expected_display)
 
-    def test_partial_year_no_start_month_identical_to_full_year(self):
-        with_start = OutsideIR35Calculator.calculate(500, 240, start_month=None)
+    def test_partial_year_no_start_date_identical_to_full_year(self):
+        with_start = OutsideIR35Calculator.calculate(500, 240, start_date=None)
         without = OutsideIR35Calculator.calculate(500, 240)
         self.assertEqual(with_start.annual_take_home, without.annual_take_home)
         self.assertEqual(with_start.display_take_home, without.display_take_home)
@@ -125,19 +127,19 @@ class TestOutsideIR35Calculator(unittest.TestCase):
     # ── existing_income tests ──────────────────────────────────────────
 
     def test_partial_year_existing_backward_compatible(self):
-        no_existing = OutsideIR35Calculator.calculate(500, 240, start_month=8)
-        explicit_zero = OutsideIR35Calculator.calculate(500, 240, start_month=8, existing_income=0)
+        no_existing = OutsideIR35Calculator.calculate(500, 240, start_date=date(2026, 8, 1))
+        explicit_zero = OutsideIR35Calculator.calculate(500, 240, start_date=date(2026, 8, 1), existing_income=0)
         self.assertEqual(no_existing.annual_take_home, explicit_zero.annual_take_home)
         self.assertEqual(no_existing.display_take_home, explicit_zero.display_take_home)
 
     def test_partial_year_with_existing_income(self):
         # £500/day, Aug start, existing £30k pushes dividends into higher band
-        breakdown = OutsideIR35Calculator.calculate(500, 240, start_month=8, existing_income=30000)
+        breakdown = OutsideIR35Calculator.calculate(500, 240, start_date=date(2026, 8, 1), existing_income=30000)
 
         self.assertIn("existing_income", breakdown.inputs)
         self.assertEqual(breakdown.inputs["existing_income"], 30000)
 
-        without = OutsideIR35Calculator.calculate(500, 240, start_month=8)
+        without = OutsideIR35Calculator.calculate(500, 240, start_date=date(2026, 8, 1))
         assert breakdown.dividend_tax is not None
         assert without.dividend_tax is not None
         self.assertGreater(breakdown.dividend_tax.total_tax, without.dividend_tax.total_tax)
@@ -160,7 +162,7 @@ class TestOutsideIR35Calculator(unittest.TestCase):
         breakdown = OutsideIR35Calculator.calculate(
             500,
             240,
-            start_month=8,
+            start_date=date(2026, 8, 1),
         )
         divs = self._find_step(breakdown, "Distributable Profit").amount
         expected = PERSONAL_ALLOWANCE + divs
@@ -173,7 +175,7 @@ class TestOutsideIR35Calculator(unittest.TestCase):
         breakdown = OutsideIR35Calculator.calculate(
             500,
             240,
-            start_month=8,
+            start_date=date(2026, 8, 1),
             existing_income=20000,
             existing_dividends=15000,
         )
@@ -187,18 +189,18 @@ class TestOutsideIR35Calculator(unittest.TestCase):
 
     def test_year_taxable_income_existing_dividends_backward_compat(self):
         """Default existing_dividends=0 matches previous output."""
-        default = OutsideIR35Calculator.calculate(500, 240, start_month=8)
+        default = OutsideIR35Calculator.calculate(500, 240, start_date=date(2026, 8, 1))
         explicit = OutsideIR35Calculator.calculate(
             500,
             240,
-            start_month=8,
+            start_date=date(2026, 8, 1),
             existing_dividends=0,
         )
         self.assertEqual(default.annual_take_home, explicit.annual_take_home)
 
     def test_effective_days_on_partial_year(self):
         """effective_days=170 overrides the pro-rated 160 for an Aug start."""
-        breakdown = OutsideIR35Calculator.calculate(500, 240, start_month=8, effective_days=170)
+        breakdown = OutsideIR35Calculator.calculate(500, 240, start_date=date(2026, 8, 1), effective_days=170)
         self.assertEqual(breakdown.inputs["effective_working_days"], 170)
         self.assertEqual(self._find_step(breakdown, "Company Revenue").amount, 85000)
 
@@ -210,8 +212,8 @@ class TestOutsideIR35Calculator(unittest.TestCase):
 
     def test_effective_days_defaults_to_none(self):
         """Omitting effective_days keeps old pro-rate behavior."""
-        default = OutsideIR35Calculator.calculate(500, 240, start_month=8)
-        explicit_none = OutsideIR35Calculator.calculate(500, 240, start_month=8, effective_days=None)
+        default = OutsideIR35Calculator.calculate(500, 240, start_date=date(2026, 8, 1))
+        explicit_none = OutsideIR35Calculator.calculate(500, 240, start_date=date(2026, 8, 1), effective_days=None)
         self.assertEqual(default.annual_take_home, explicit_none.annual_take_home)
 
     # ── director_pension tests ──────────────────────────────────────────

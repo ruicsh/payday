@@ -48,7 +48,7 @@ class TestRunOnce(unittest.TestCase):
         side_effect=[
             "3",  # mode: Outside IR35
             "500",  # day rate
-            "8",  # start month (Aug → partial year)
+            "2026-08-01",  # start date (Aug → partial year)
             "20000",  # existing income
             "15000",  # existing dividends
             "",  # other income (default 0)
@@ -114,7 +114,7 @@ class TestRunOnce(unittest.TestCase):
     def test_run_once_mode3_skips_existing_dividends_for_full_year(
         self, mock_stdout: StringIO, mock_input: MagicMock, mock_calc: MagicMock
     ):
-        """Full year (no start_month) should skip the existing dividends prompt entirely."""
+        """Full year (no start_date) should skip the existing dividends prompt entirely."""
         from payday.models import SalaryBreakdown
 
         mock_calc.return_value = SalaryBreakdown(
@@ -173,7 +173,7 @@ class TestRunOnce(unittest.TestCase):
         config = {
             "mode": "inside_ir35",
             "day_rate": 600,
-            "start_month": 4,
+            "start_date": "2026-04-06",
             "existing_income": 10000,
             "existing_dividends": 5000,
             "days_off": 25,
@@ -204,7 +204,7 @@ class TestRunOnce(unittest.TestCase):
         config = {
             "mode": "inside_ir35",
             "day_rate": 600,
-            "start_month": 4,
+            "start_date": "2026-04-06",
             "existing_income": 10000,
             "existing_dividends": 5000,
             "days_off": 25,
@@ -242,7 +242,7 @@ class TestRunOnce(unittest.TestCase):
         config = {
             "mode": "outside_ir35",
             "day_rate": 500,
-            "start_month": True,
+            "start_date": True,
             "existing_income": True,
             "existing_dividends": True,
             "days_off": 25,
@@ -275,7 +275,7 @@ class TestRunOnce(unittest.TestCase):
         config = {
             "mode": "outside_ir35",
             "day_rate": 500,
-            "start_month": True,
+            "start_date": True,
             "existing_income": True,
             "existing_dividends": True,
             "days_off": 25,

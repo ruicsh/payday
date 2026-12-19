@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from datetime import date
 
 from payday.calculators.common import student_loan_steps, tapered_aa_step
 from payday.high_income_child_benefit_charge import apply_hicbc_inputs, hicbc_result_and_steps
@@ -54,7 +55,7 @@ class CalculationContext:
         other_income: Other taxable income for the tax year.
         region: ``"scotland"`` for Scottish rates, anything else for
             rUK.
-        start_month: Contract start month, or ``None`` for the full
+        start_date: Contract start date, or ``None`` for the full
             tax year.
         months: Number of months in the pro-rated contract period.
         period_label: Pro-rated contract period label, or ``None``
@@ -98,7 +99,7 @@ class CalculationContext:
     effective_days: int
     other_income: float
     region: CanonicalRegion | None
-    start_month: int | None
+    start_date: date | None
     months: int
     period_label: str | None
     existing_income: float
@@ -210,8 +211,8 @@ def build_inputs(
         inputs["personal_pension"] = ctx.pension
     if ctx.region == "scotland":
         inputs["region"] = "scotland"
-    if period_label:
-        inputs["start_month"] = ctx.start_month
+    if period_label and ctx.start_date is not None:
+        inputs["start_date"] = ctx.start_date.isoformat()
         inputs["contract_months"] = ctx.months
         inputs["contract_period"] = period_label
     if ctx.existing_income:

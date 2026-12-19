@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from datetime import date
 
 from payday.annual_allowance import find_max_pension_for_funcs
 from payday.calculators.common import require_non_negative
@@ -206,7 +207,7 @@ class _DirectorPensionContext:
         day_rate: Daily company rate forwarded to the capped
             ``calculate`` re-entry.
         working_days: Number of working days on the contract.
-        start_month: Contract start month, when provided.
+        start_date: Contract start date, when provided.
         existing_income: Income already earned this tax year.
         existing_dividends: Dividends already received this tax year.
         other_income: Other taxable income.
@@ -240,7 +241,7 @@ class _DirectorPensionContext:
 
     day_rate: int
     working_days: int
-    start_month: int | None
+    start_date: date | None
     existing_income: float
     existing_dividends: float
     other_income: float
@@ -333,7 +334,7 @@ def _capped_director_pension(
             return OutsideIR35Calculator.calculate(
                 day_rate=ctx.day_rate,
                 working_days=ctx.working_days,
-                start_month=ctx.start_month,
+                start_date=ctx.start_date,
                 existing_income=ctx.existing_income,
                 existing_dividends=ctx.existing_dividends,
                 other_income=ctx.other_income,
@@ -371,7 +372,7 @@ class OutsideIR35Calculator:
     def calculate(
         day_rate: int,
         working_days: int,
-        start_month: int | None = None,
+        start_date: date | None = None,
         existing_income: float = 0,
         existing_dividends: float = 0,
         other_income: float = 0,
@@ -422,8 +423,9 @@ class OutsideIR35Calculator:
             day_rate: Daily company rate. Must be >= 0.
             working_days: Number of working days on the contract.
                 Must be > 0.
-            start_month: Contract start month used to pro-rate the
-                contract; ``None`` means the full tax year.
+            start_date: Contract start date used to pro-rate the
+                contract; ``None`` means the full tax year. Must fall
+                within ``tax_year``.
             existing_income: Income already earned in this tax year.
                 It reduces the remaining Personal Allowance, rate bands
                 and student loan threshold available for dividends.
@@ -501,8 +503,9 @@ class OutsideIR35Calculator:
                 ``other_income`` < 0, ``director_salary`` < 0 when
                 provided, ``company_expenses`` < 0,
                 ``retained_profit`` < 0, ``vat_scheme`` is not
-                ``"standard"``/``"flat_rate"``/``"none"``, or
-                ``vat_flat_rate`` is not between 0 and 1.
+                ``"standard"``/``"flat_rate"``/``"none"``,
+                ``vat_flat_rate`` is not between 0 and 1, or
+                ``start_date`` falls outside ``tax_year``.
         """
         _validate_calculate(
             working_days=working_days,
@@ -519,7 +522,7 @@ class OutsideIR35Calculator:
             vat_flat_rate=vat_flat_rate,
         )
 
-        months, prorated_days, period_label = pro_rate_contract(working_days, start_month, tax_year=tax_year)
+        months, prorated_days, period_label = pro_rate_contract(working_days, start_date, tax_year=tax_year)
         if effective_days is None:
             effective_days = prorated_days
 
@@ -537,7 +540,7 @@ class OutsideIR35Calculator:
             _DirectorPensionContext(
                 day_rate=day_rate,
                 working_days=working_days,
-                start_month=start_month,
+                start_date=start_date,
                 existing_income=existing_income,
                 existing_dividends=existing_dividends,
                 other_income=other_income,
@@ -605,7 +608,7 @@ class OutsideIR35Calculator:
             vat_registered=vat_registered,
             vat_scheme=vat_scheme,
             period_label=period_label,
-            start_month=start_month,
+            start_date=start_date,
             months=months,
             effective_days=effective_days,
             tax_year=tax_year,

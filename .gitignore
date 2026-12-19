@@ -4,5 +4,7 @@ tasks/
 __pycache__/
 *.egg-info/
 payday.json
+payslip-*.pdf
+tax - *.csv
 contracts/
 contracts/*

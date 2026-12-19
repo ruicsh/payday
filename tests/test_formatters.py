@@ -145,7 +145,7 @@ class TestFormatBreakdown(unittest.TestCase):
                 "day_rate": 500,
                 "working_days": 240,
                 "margin_weekly": 25,
-                "contract_period": "Aug 2026–Apr 2027 (8 months)",
+                "contract_period": "1 Aug 2026–5 Apr 2027 (8 months)",
                 "effective_working_days": 160,
             },
             steps=steps,
@@ -154,7 +154,7 @@ class TestFormatBreakdown(unittest.TestCase):
         )
         output = format_breakdown(breakdown)
         self.assertIn("Inside IR35 (Umbrella)", output)
-        self.assertIn("Aug 2026–Apr 2027 (8 months)", output)
+        self.assertIn("1 Aug 2026–5 Apr 2027 (8 months)", output)
 
     def test_partial_year_day_rate_context(self):
         steps = [
@@ -167,7 +167,7 @@ class TestFormatBreakdown(unittest.TestCase):
                 "day_rate": 500,
                 "working_days": 240,
                 "margin_weekly": 25,
-                "contract_period": "Aug 2026–Apr 2027 (8 months)",
+                "contract_period": "1 Aug 2026–5 Apr 2027 (8 months)",
                 "effective_working_days": 160,
             },
             steps=steps,
@@ -176,7 +176,7 @@ class TestFormatBreakdown(unittest.TestCase):
         )
         output = format_breakdown(breakdown)
         # Shows pro-rated days instead of full-year days
-        self.assertIn("× 160 days, Aug 2026–Apr 2027", output)
+        self.assertIn("× 160 days, 1 Aug 2026–5 Apr 2027", output)
         self.assertNotIn("× 240 days", output)
 
     def test_partial_year_shows_existing_income(self):
@@ -190,7 +190,7 @@ class TestFormatBreakdown(unittest.TestCase):
                 "day_rate": 500,
                 "working_days": 240,
                 "margin_weekly": 25,
-                "contract_period": "Aug 2026–Apr 2027 (8 months)",
+                "contract_period": "1 Aug 2026–5 Apr 2027 (8 months)",
                 "effective_working_days": 160,
                 "existing_income": 30000,
             },

@@ -1,3 +1,5 @@
+from datetime import date
+
 from payday.annual_allowance import (
     calc_adjusted_income,
     calc_annual_allowance,
@@ -6,13 +8,16 @@ from payday.calculators.common import (
     budget_for_gross_salary as budget_for_gross_salary,
 )
 from payday.calculators.common import (
-    paystream_max_pension as paystream_max_pension,
-)
-from payday.calculators.common import (
+    paystream_ec_charges,
+    paystream_ec_max_charges,
     require_non_negative,
     solve_gross_salary,
+    solve_paystream_gross,
     student_loan_results,
     tapered_sacrifice_cap_inside_ir35,
+)
+from payday.calculators.common import (
+    paystream_max_pension as paystream_max_pension,
 )
 from payday.calculators.inside_ir35_steps import (
     CalculationContext,
@@ -61,7 +66,7 @@ class InsideIR35Calculator:
         day_rate: int,
         working_days: int,
         umbrella_margin_weekly: int = 25,
-        start_month: int | None = None,
+        start_date: date | None = None,
         existing_income: float = 0,
         existing_dividends: float = 0,
         other_income: float = 0,
@@ -93,8 +98,9 @@ class InsideIR35Calculator:
                 Must be > 0.
             umbrella_margin_weekly: Weekly umbrella margin deducted
                 from the assignment rate. Defaults to 25. Must be >= 0.
-            start_month: Contract start month used to pro-rate the
-                contract; ``None`` means the full tax year.
+            start_date: Contract start date used to pro-rate the
+                contract; ``None`` means the full tax year. Must fall
+                within ``tax_year``.
             existing_income: Income already earned in this tax year.
                 It reduces the remaining Personal Allowance, rate bands
                 and student loan threshold available to this contract.
@@ -153,8 +159,9 @@ class InsideIR35Calculator:
                 ``umbrella_margin_weekly`` < 0, ``salary_sacrifice``
                 < 0, ``effective_days`` <= 0 when provided,
                 ``existing_income``/``existing_dividends``/
-                ``other_income`` < 0, or ``salary_sacrifice`` exceeds
-                the available budget.
+                ``other_income`` < 0, ``salary_sacrifice`` exceeds
+                the available budget, or ``start_date`` falls outside
+                ``tax_year``.
         """
         InsideIR35Calculator._validate_calculate(
             pension_method=pension_method,
@@ -168,7 +175,7 @@ class InsideIR35Calculator:
             other_income=other_income,
         )
 
-        months, prorated_days, period_label = pro_rate_contract(working_days, start_month, tax_year=tax_year)
+        months, prorated_days, period_label = pro_rate_contract(working_days, start_date, tax_year=tax_year)
         if effective_days is None:
             effective_days = prorated_days
 
@@ -187,7 +194,10 @@ class InsideIR35Calculator:
         original_admin = (
             round(tax_year.paystream_admin_charge_weekly * weeks) if is_paystream and original_sacrifice else 0
         )
-        if original_sacrifice >= budget - original_admin:
+        original_pension_total = (
+            sum(paystream_ec_max_charges(weeks, tax_year=tax_year)[:2]) if is_paystream and original_sacrifice else 0
+        )
+        if original_sacrifice >= budget - original_admin - original_pension_total:
             raise ValueError("salary_sacrifice exceeds available budget")
 
         # Annual Allowance taper — cap salary sacrifice when threshold/
@@ -199,6 +209,7 @@ class InsideIR35Calculator:
                 annual_margin,
                 is_paystream=is_paystream,
                 admin_charge=admin_est,
+                weeks=weeks if is_paystream else 0,
                 other_income=other_income,
                 existing_income=existing_income,
                 existing_dividends=existing_dividends,
@@ -210,29 +221,53 @@ class InsideIR35Calculator:
         # PayStream salary-sacrifice administration charge (weekly, incl. VAT).
         # Charged only when sacrificing through PayStream.
         admin_charge = 0
+        employer_pension_charge = 0
+        employer_pension_saving_charge = 0
         if is_paystream and salary_sacrifice:
             admin_charge = round(tax_year.paystream_admin_charge_weekly * weeks)
 
         er_ni_saving = 0
         ref_er_ni_total = 0
+        ec_qe = 0
 
         if salary_sacrifice:
             if is_paystream:
                 gross, ref_er_ni_total, er_ni_saving = InsideIR35Calculator._paystream_gross_with_sacrifice(
-                    annual_assignment, salary_sacrifice, annual_margin, admin_charge, tax_year=tax_year
+                    annual_assignment,
+                    salary_sacrifice,
+                    annual_margin,
+                    admin_charge,
+                    weeks=weeks,
+                    tax_year=tax_year,
                 )
+                charges = paystream_ec_charges(gross, weeks, tax_year=tax_year)
+                employer_pension_charge, employer_pension_saving_charge, ec_qe = charges
             else:
                 gross = InsideIR35Calculator._generic_gross_with_sacrifice(budget, salary_sacrifice, tax_year=tax_year)
 
             effective_gross = gross
             er_ni_result = calc_employer_ni(gross, tax_year=tax_year)
             levy = round(gross * tax_year.apprenticeship_levy_rate)
-            er_pension_contribution = 0
+            er_pension_contribution = employer_pension_charge
             pension_result = PensionResult(
-                eligible=False,
-                qualifying_earnings=0,
+                eligible=bool(employer_pension_charge),
+                qualifying_earnings=ec_qe if is_paystream else 0,
                 employee_contribution=0,
-                employer_contribution=0,
+                employer_contribution=employer_pension_charge,
+            )
+        elif is_paystream:
+            gross = solve_paystream_gross(budget, weeks, tax_year=tax_year)
+            effective_gross = gross
+            er_ni_result = calc_employer_ni(gross, tax_year=tax_year)
+            levy = round(gross * tax_year.apprenticeship_levy_rate)
+            charges = paystream_ec_charges(gross, weeks, tax_year=tax_year)
+            employer_pension_charge, employer_pension_saving_charge, ec_qe = charges
+            er_pension_contribution = employer_pension_charge
+            pension_result = PensionResult(
+                eligible=bool(employer_pension_charge),
+                qualifying_earnings=ec_qe,
+                employee_contribution=0,
+                employer_contribution=employer_pension_charge,
             )
         else:
             gross = InsideIR35Calculator.solve_gross_salary(budget, tax_year=tax_year)
@@ -322,10 +357,11 @@ class InsideIR35Calculator:
             ni_category=ni_category,
             region=region,
             period_label=period_label,
-            start_month=start_month,
+            start_date=start_date,
             pension_method=pension_method,
             student_loan_plan=student_loan_plan,
             postgraduate_loan=postgraduate_loan,
+            employer_pension_saving_charge=employer_pension_saving_charge,
             tax_year=tax_year,
         )
 
@@ -398,6 +434,7 @@ class InsideIR35Calculator:
         salary_sacrifice: int,
         annual_margin: int,
         admin_charge: int,
+        weeks: float = 0,
         tax_year: TaxYear = TAX_YEAR_2026_27,
     ) -> tuple[int, int, int]:
         """Gross salary under the PayStream salary-sacrifice model.
@@ -407,6 +444,7 @@ class InsideIR35Calculator:
             salary_sacrifice: Annual salary sacrifice amount.
             annual_margin: Annual umbrella margin.
             admin_charge: Annual PayStream admin charge.
+            weeks: Contract weeks for the EC pension charge. Defaults to 0.
             tax_year: Tax year whose rates apply. Defaults to
                 ``TAX_YEAR_2026_27``.
 
@@ -417,13 +455,13 @@ class InsideIR35Calculator:
         # Net-pay pot: the sacrifice (and admin charge) come off the
         # assignment before employer costs, so the employer NI reduction
         # is passed back to the contractor as additional gross pay.
-        # G solves: A - S - M - admin = G + ER NI + Levy.
+        # G solves: A - S - M - admin = G + ER NI + Levy + EC pension + saving.
         sac_budget = annual_assignment - salary_sacrifice - annual_margin - admin_charge
-        gross = InsideIR35Calculator.solve_gross_salary(sac_budget, include_er_pension=False, tax_year=tax_year)
+        gross = solve_paystream_gross(sac_budget, weeks, tax_year=tax_year)
         # Reference gross (no sacrifice) so the passed-back ER NI saving
         # can be shown as an explicit line.
         ref_budget = annual_assignment - annual_margin - admin_charge
-        ref_gross = InsideIR35Calculator.solve_gross_salary(ref_budget, include_er_pension=False, tax_year=tax_year)
+        ref_gross = solve_paystream_gross(ref_budget, weeks, tax_year=tax_year)
         ref_er_ni_total = calc_employer_ni(ref_gross, tax_year=tax_year).total_er_ni
         er_ni_saving = ref_er_ni_total - calc_employer_ni(gross, tax_year=tax_year).total_er_ni
         return gross, ref_er_ni_total, er_ni_saving
@@ -552,7 +590,7 @@ class InsideIR35Calculator:
             employee_pension_contribution: Gross employee pension
                 contribution (non-sacrifice branch only).
             employer_pension_contribution: Employer pension
-                contribution (non-sacrifice branch only).
+                contribution (PayStream sacrifice branch, else 0).
             existing_income: Income already earned this tax year,
                 included in threshold income.
             existing_dividends: Dividends already received this tax
@@ -569,8 +607,9 @@ class InsideIR35Calculator:
             threshold_income = round(
                 effective_gross + salary_sacrifice + other_income + existing_income + existing_dividends
             )
-            # Adjusted = threshold for salary sacrifice (counted once).
-            adjusted_income = threshold_income
+            # Adjusted = threshold plus employer pension input (sacrifice
+            # already added back in threshold, counted once).
+            adjusted_income = threshold_income + employer_pension_contribution
             aa_result = calc_annual_allowance(threshold_income, adjusted_income, tax_year=tax_year)
         else:
             # Threshold = total income − gross employee contribution (both methods:

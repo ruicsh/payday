@@ -23,7 +23,7 @@ from payday.prompts import (
     prompt_paystream,
     prompt_pension_method,
     prompt_region,
-    prompt_start_month,
+    prompt_start_date,
     prompt_student_loan,
     prompt_vat_flat_rate,
     prompt_vat_registered,
@@ -178,7 +178,7 @@ def _run_inside_ir35(config: ConfigDict | None = None, tax_year: TaxYear = DEFAU
     Args:
         config: Optional config dict supplying prompt values without
             interactive prompting (keys as read by the prompt helpers:
-            ``day_rate``, ``start_month``, ``existing_income``,
+            ``day_rate``, ``start_date``, ``existing_income``,
             ``existing_dividends``, ``other_income``, ``working_days``,
             ``days_off``, ``umbrella_margin``, ``is_paystream``,
             ``region``, ``ni_category``, ``has_child_benefit``,
@@ -199,12 +199,12 @@ def _run_inside_ir35(config: ConfigDict | None = None, tax_year: TaxYear = DEFAU
         min_val=1,
         config_value=config.get("day_rate") if config else None,
     )
-    start_month = prompt_start_month(config)
-    existing_income = prompt_existing_income(start_month, config)
-    existing_dividends = prompt_existing_dividends(start_month, config)
+    start_date = prompt_start_date(config, tax_year=tax_year)
+    existing_income = prompt_existing_income(start_date, config)
+    existing_dividends = prompt_existing_dividends(start_date, config)
     other_income = prompt_other_income(config)
 
-    net_working_days, _ = prompt_working_days(start_month, config, tax_year=tax_year)
+    net_working_days, _ = prompt_working_days(start_date, config, tax_year=tax_year)
     margin = prompt_int(
         "Umbrella weekly margin (£)",
         default=25,
@@ -229,7 +229,7 @@ def _run_inside_ir35(config: ConfigDict | None = None, tax_year: TaxYear = DEFAU
     sacrifice_choice = prompt_salary_sacrifice(
         annual_assignment,
         mode="inside_ir35",
-        start_month=start_month,
+        start_date=start_date,
         working_days=net_working_days,
         annual_margin=annual_margin,
         admin_charge=annual_admin_charge,
@@ -245,7 +245,7 @@ def _run_inside_ir35(config: ConfigDict | None = None, tax_year: TaxYear = DEFAU
         day_rate,
         net_working_days,
         margin,
-        start_month,
+        start_date,
         existing_income,
         existing_dividends=existing_dividends,
         other_income=other_income,
@@ -272,7 +272,7 @@ def _run_outside_ir35(config: ConfigDict | None = None, tax_year: TaxYear = DEFA
     Args:
         config: Optional config dict supplying prompt values without
             interactive prompting (keys as read by the prompt helpers:
-            ``day_rate``, ``start_month``, ``existing_income``,
+            ``day_rate``, ``start_date``, ``existing_income``,
             ``existing_dividends``, ``other_income``, ``working_days``,
             ``days_off``, ``region``, ``ni_category``,
             ``director_salary``, ``company_expenses``,
@@ -295,12 +295,12 @@ def _run_outside_ir35(config: ConfigDict | None = None, tax_year: TaxYear = DEFA
         min_val=1,
         config_value=config.get("day_rate") if config else None,
     )
-    start_month = prompt_start_month(config)
-    existing_income = prompt_existing_income(start_month, config)
-    existing_dividends = prompt_existing_dividends(start_month, config)
+    start_date = prompt_start_date(config, tax_year=tax_year)
+    existing_income = prompt_existing_income(start_date, config)
+    existing_dividends = prompt_existing_dividends(start_date, config)
     other_income = prompt_other_income(config)
 
-    net_working_days, _ = prompt_working_days(start_month, config, tax_year=tax_year)
+    net_working_days, _ = prompt_working_days(start_date, config, tax_year=tax_year)
 
     region = prompt_region(config)
     ni_category = prompt_ni_category(config)
@@ -340,7 +340,7 @@ def _run_outside_ir35(config: ConfigDict | None = None, tax_year: TaxYear = DEFA
     breakdown = OutsideIR35Calculator.calculate(
         day_rate,
         net_working_days,
-        start_month,
+        start_date,
         existing_income,
         existing_dividends=existing_dividends,
         other_income=other_income,
@@ -371,7 +371,7 @@ def _run_sole_trader(config: ConfigDict | None = None, tax_year: TaxYear = DEFAU
     Args:
         config: Optional config dict supplying prompt values without
             interactive prompting (keys as read by the prompt helpers:
-            ``day_rate``, ``start_month``, ``existing_income``,
+            ``day_rate``, ``start_date``, ``existing_income``,
             ``existing_self_employment``, ``other_income``,
             ``working_days``, ``days_off``, ``business_expenses``,
             ``personal_pension``, ``region``, ``has_child_benefit``,
@@ -392,12 +392,12 @@ def _run_sole_trader(config: ConfigDict | None = None, tax_year: TaxYear = DEFAU
         min_val=1,
         config_value=config.get("day_rate") if config else None,
     )
-    start_month = prompt_start_month(config)
-    existing_income = prompt_existing_income(start_month, config)
-    existing_self_employment = prompt_existing_self_employment(start_month, config)
+    start_date = prompt_start_date(config, tax_year=tax_year)
+    existing_income = prompt_existing_income(start_date, config)
+    existing_self_employment = prompt_existing_self_employment(start_date, config)
     other_income = prompt_other_income(config)
 
-    net_working_days, _ = prompt_working_days(start_month, config, tax_year=tax_year)
+    net_working_days, _ = prompt_working_days(start_date, config, tax_year=tax_year)
 
     business_expenses = prompt_int(
         "Annual business expenses (£)",
@@ -421,7 +421,7 @@ def _run_sole_trader(config: ConfigDict | None = None, tax_year: TaxYear = DEFAU
     breakdown = SoleTraderCalculator.calculate(
         day_rate,
         net_working_days,
-        start_month,
+        start_date,
         existing_income,
         existing_self_employment=existing_self_employment,
         other_income=other_income,

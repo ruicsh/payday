@@ -1,3 +1,5 @@
+from datetime import date
+
 from payday.annual_allowance import (
     calc_annual_allowance,
     find_max_pension_sole_trader,
@@ -62,8 +64,9 @@ def _validate_calculate(
         ValueError: If ``working_days`` <= 0, ``day_rate`` < 0,
             ``effective_days`` <= 0 when provided,
             ``existing_income``/``existing_self_employment``/
-            ``other_income`` < 0, ``business_expenses`` < 0, or
-            ``personal_pension`` < 0.
+            ``other_income`` < 0, ``business_expenses`` < 0,
+            ``personal_pension`` < 0, or ``start_date`` falls outside
+            ``tax_year``.
     """
     if working_days <= 0:
         raise ValueError("working_days must be > 0")
@@ -265,7 +268,7 @@ class SoleTraderCalculator:
     def calculate(
         day_rate: int,
         working_days: int,
-        start_month: int | None = None,
+        start_date: date | None = None,
         existing_income: float = 0,
         existing_self_employment: float = 0,
         other_income: float = 0,
@@ -302,8 +305,9 @@ class SoleTraderCalculator:
             day_rate: Daily rate. Must be >= 0.
             working_days: Number of working days on the contract.
                 Must be > 0.
-            start_month: Contract start month used to pro-rate the
-                contract; ``None`` means the full tax year.
+            start_date: Contract start date used to pro-rate the
+                contract; ``None`` means the full tax year. Must fall
+                within ``tax_year``.
             existing_income: Employment income already earned this tax
                 year. It reduces the remaining Personal Allowance and
                 rate bands. Defaults to 0. Must be >= 0.
@@ -376,7 +380,7 @@ class SoleTraderCalculator:
             personal_pension,
         )
 
-        months, prorated_days, period_label = pro_rate_contract(working_days, start_month, tax_year=tax_year)
+        months, prorated_days, period_label = pro_rate_contract(working_days, start_date, tax_year=tax_year)
         if effective_days is None:
             effective_days = prorated_days
 
@@ -438,7 +442,7 @@ class SoleTraderCalculator:
             effective_days=effective_days,
             other_income=other_income,
             region=region,
-            start_month=start_month,
+            start_date=start_date,
             months=months,
             period_label=period_label,
             existing_income=existing_income,

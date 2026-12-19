@@ -325,13 +325,15 @@ class InsideIR35BreakdownInputs(TypedDict, total=False):
     threshold_income: int
     adjusted_income: int
     region: CanonicalRegion
-    start_month: int | None
+    start_date: str
     contract_months: int
     contract_period: str
     existing_income: float
     existing_dividends: float
     is_paystream: bool
     admin_charge: int
+    employer_pension: int
+    employer_pension_saving: int
     pension_method: PensionMethod
     salary_sacrifice: int
     er_ni_saving: int
@@ -365,7 +367,7 @@ class OutsideIR35BreakdownInputs(TypedDict, total=False):
     vat_flat_rate: float
     vat_profit: int
     region: CanonicalRegion
-    start_month: int | None
+    start_date: str
     contract_months: int
     contract_period: str
     existing_income: float
@@ -390,7 +392,7 @@ class SoleTraderBreakdownInputs(TypedDict, total=False):
     business_expenses: int
     personal_pension: int
     region: CanonicalRegion
-    start_month: int | None
+    start_date: str
     contract_months: int
     contract_period: str
     existing_income: float

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
+from datetime import date
 from typing import cast
 
 from payday.config import ConfigDict
@@ -21,7 +22,8 @@ from payday.models import (
 )
 from payday.tax_year import (
     contract_period_label,
-    months_in_tax_year,
+    parse_start_date,
+    validate_start_date,
     working_days_in_contract_period,
     working_days_in_full_tax_year,
 )
@@ -206,49 +208,55 @@ def prompt_float(
     )
 
 
-def prompt_start_month(config: ConfigDict | None = None) -> int | None:
-    """Prompt for contract start month. None means full tax year.
+def prompt_start_date(
+    config: ConfigDict | None = None,
+    *,
+    tax_year: TaxYear = DEFAULT_TAX_YEAR,
+) -> date | None:
+    """Prompt for contract start date (YYYY-MM-DD). None means full tax year.
 
     Args:
-        config: Optional config dict. ``start_month`` may be ``True``
-            (full year), an int 1-12, or absent/null to prompt
-            interactively. Config values are echoed instead of
-            prompting.
+        config: Optional config dict. ``start_date`` may be ``True``
+            (full year), an ISO ``YYYY-MM-DD`` string (or ``date``), or
+            absent/null to prompt interactively. Config values are
+            echoed instead of prompting.
+        tax_year: Tax year the start date must fall within.
 
     Returns:
-        Contract start month (1-12), or ``None`` for a full tax year.
+        Contract start date, or ``None`` for a full tax year.
 
     Raises:
-        ValueError: If config ``start_month`` is outside 1-12.
+        ValueError: If config ``start_date`` is not a valid
+            ``YYYY-MM-DD`` date or falls outside ``tax_year``.
     """
-    if config and "start_month" in config:
-        val = config["start_month"]
+    if config and "start_date" in config:
+        val = config["start_date"]
         if val is True:
-            print("Contract start month [1-12], ENTER for full year: full year")
+            print("Contract start date (YYYY-MM-DD), ENTER for full year: full year")
             return None
         if val is not None:
-            if not (1 <= val <= 12):
-                raise ValueError(f"start_month: must be 1-12, got {val}")
-            print(f"Contract start month [1-12], ENTER for full year: {val}")
-            return val
+            parsed = validate_start_date(val if isinstance(val, date) else parse_start_date(str(val)), tax_year)
+            print(f"Contract start date (YYYY-MM-DD), ENTER for full year: {parsed.isoformat()}")
+            return parsed
 
     while True:
-        user_input = input("Contract start month [1-12], ENTER for full year: ").strip()
+        user_input = input("Contract start date (YYYY-MM-DD), ENTER for full year: ").strip()
         if not user_input:
             return None
         try:
-            val = int(user_input)
-            if 1 <= val <= 12:
-                return val
+            return validate_start_date(parse_start_date(user_input), tax_year)
         except ValueError:
-            pass
-        print("Error: Enter a number 1–12, or press ENTER for full year.")
+            print(
+                f"Error: Enter a date as YYYY-MM-DD within {tax_year.label} "
+                f"({tax_year.start.isoformat()} to {tax_year.end.isoformat()}), "
+                "or press ENTER for full year."
+            )
 
 
 def _prompt_existing_amount(
     field: str,
     label: str,
-    start_month: int | None,
+    start_date: date | None,
     config: ConfigDict | None,
 ) -> float:
     """Shared prompt for income already earned this tax year (partial year only).
@@ -256,7 +264,7 @@ def _prompt_existing_amount(
     Args:
         field: Config key holding the amount (e.g. ``existing_income``).
         label: Prompt label shown to the user, including the (£) unit.
-        start_month: Contract start month, or ``None`` for a full tax
+        start_date: Contract start date, or ``None`` for a full tax
             year. ``None`` returns 0.0 without prompting when no config
             value is present.
         config: Optional config dict. A value of ``True`` means 0; any
@@ -274,19 +282,19 @@ def _prompt_existing_amount(
         if val is not None:
             print(f"{label} [0]: {val}")
             return float(val)
-    if start_month is None:
+    if start_date is None:
         return 0.0
     return prompt_float(label, default=0, min_val=0)
 
 
 def prompt_existing_income(
-    start_month: int | None,
+    start_date: date | None,
     config: ConfigDict | None = None,
 ) -> float:
     """Prompt for employment income already earned this tax year (partial year only).
 
     Args:
-        start_month: Contract start month, or ``None`` for a full tax
+        start_date: Contract start date, or ``None`` for a full tax
             year (returns 0.0 without prompting unless config sets
             ``existing_income``).
         config: Optional config dict; ``existing_income`` may be
@@ -299,19 +307,19 @@ def prompt_existing_income(
     return _prompt_existing_amount(
         "existing_income",
         "Existing employment income already earned this tax year (£)",
-        start_month,
+        start_date,
         config,
     )
 
 
 def prompt_existing_dividends(
-    start_month: int | None,
+    start_date: date | None,
     config: ConfigDict | None = None,
 ) -> float:
     """Prompt for dividends already received this tax year (partial year only).
 
     Args:
-        start_month: Contract start month, or ``None`` for a full tax
+        start_date: Contract start date, or ``None`` for a full tax
             year (returns 0.0 without prompting unless config sets
             ``existing_dividends``).
         config: Optional config dict; ``existing_dividends`` may be
@@ -324,13 +332,13 @@ def prompt_existing_dividends(
     return _prompt_existing_amount(
         "existing_dividends",
         "Existing dividends already received this tax year (£)",
-        start_month,
+        start_date,
         config,
     )
 
 
 def prompt_existing_self_employment(
-    start_month: int | None,
+    start_date: date | None,
     config: ConfigDict | None = None,
 ) -> float:
     """Prompt for self-employment profit already earned this tax year (partial year only).
@@ -339,7 +347,7 @@ def prompt_existing_self_employment(
     See: https://www.gov.uk/self-employed-national-insurance-rates
 
     Args:
-        start_month: Contract start month, or ``None`` for a full tax
+        start_date: Contract start date, or ``None`` for a full tax
             year (returns 0.0 without prompting unless config sets
             ``existing_self_employment``).
         config: Optional config dict; ``existing_self_employment`` may
@@ -352,7 +360,7 @@ def prompt_existing_self_employment(
     return _prompt_existing_amount(
         "existing_self_employment",
         "Existing self-employment profit already earned this tax year (£)",
-        start_month,
+        start_date,
         config,
     )
 
@@ -855,19 +863,19 @@ def _resolve_days_off(config: ConfigDict, default: int = 25) -> int:
 
 
 def prompt_working_days(
-    start_month: int | None,
+    start_date: date | None,
     config: ConfigDict | None = None,
     tax_year: TaxYear = DEFAULT_TAX_YEAR,
 ) -> tuple[int, int]:
     """Prompt for working days with holiday-aware defaults and manual override.
 
     Available days are Mon–Fri minus E&W bank holidays (full tax year
-    for ``start_month=None``, otherwise the contract period). Config
+    for ``start_date=None``, otherwise the contract period). Config
     ``working_days``/``days_off`` (``True`` or explicit values) resolve
     the result without the interactive override prompt.
 
     Args:
-        start_month: Contract start month, or ``None`` for a full tax
+        start_date: Contract start date, or ``None`` for a full tax
             year.
         config: Optional config dict. ``working_days``/``days_off`` may
             be ``True`` (defaults: 25 days off) or explicit values;
@@ -878,12 +886,12 @@ def prompt_working_days(
     Returns:
         Tuple ``(net_working_days, days_off_taken)``.
     """
-    if start_month is None:
+    if start_date is None:
         available = working_days_in_full_tax_year(tax_year)
         period = tax_year.label
     else:
-        available = working_days_in_contract_period(start_month, tax_year)
-        period = contract_period_label(start_month, months_in_tax_year(start_month), tax_year)
+        available = working_days_in_contract_period(start_date, tax_year)
+        period = contract_period_label(start_date, tax_year)
 
     print(f"Working days available in {period} (Mon–Fri minus E&W bank holidays): {available}")
 

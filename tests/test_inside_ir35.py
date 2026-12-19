@@ -1,4 +1,5 @@
 import unittest
+from datetime import date
 
 from payday.calculators.inside_ir35 import InsideIR35Calculator
 from payday.models import SalaryBreakdown, StepLine
@@ -127,37 +128,50 @@ class TestInsideIR35Calculator(unittest.TestCase):
         self.assertEqual(breakdown.display_take_home, expected_display)
 
     def test_partial_year_august_start(self):
-        # £500/day, 240 days/yr, £25/wk, start Aug → 8 months → 160 days
-        breakdown = InsideIR35Calculator.calculate(500, 240, 25, start_month=8)
+        # £500/day, 240 days/yr, £25/wk, start 1 Aug → 8 months touched,
+        # 170 working days Aug–Apr of 252 full-year → 240*170/252 = 162 days
+        breakdown = InsideIR35Calculator.calculate(500, 240, 25, start_date=date(2026, 8, 1))
 
-        self.assertEqual(breakdown.inputs["start_month"], 8)
+        self.assertEqual(breakdown.inputs["start_date"], "2026-08-01")
         self.assertEqual(breakdown.inputs["contract_months"], 8)
-        self.assertEqual(breakdown.inputs["effective_working_days"], 160)
-        self.assertEqual(breakdown.inputs["contract_period"], "Aug 2026–Apr 2027 (8 months)")
+        self.assertEqual(breakdown.inputs["effective_working_days"], 162)
+        self.assertEqual(breakdown.inputs["contract_period"], "1 Aug 2026–5 Apr 2027 (8 months)")
 
-        # Assignment = 500 * 160 = 80000 (vs 120000 full year)
-        self.assertEqual(self._find_step(breakdown, "Assignment Rate").amount, 80000)
+        # Assignment = 500 * 162 = 81000 (vs 120000 full year)
+        self.assertEqual(self._find_step(breakdown, "Assignment Rate").amount, 81000)
 
-        # 20-day pay = annual_take_home / 160 * 20
-        expected_display = round(breakdown.annual_take_home / 160 * 20)
+        # 20-day pay = annual_take_home / 162 * 20
+        expected_display = round(breakdown.annual_take_home / 162 * 20)
         self.assertEqual(breakdown.display_take_home, expected_display)
 
     def test_partial_year_january_start(self):
-        # £500/day, 240 days/yr, £25/wk, start Jan → 3 months → 60 days
-        breakdown = InsideIR35Calculator.calculate(500, 240, 25, start_month=1)
+        # £500/day, 240 days/yr, £25/wk, start 1 Jan → 3 months touched,
+        # 64 working days Jan–Apr of 252 → 240*64/252 = 61 days
+        breakdown = InsideIR35Calculator.calculate(500, 240, 25, start_date=date(2027, 1, 1))
 
         self.assertEqual(breakdown.inputs["contract_months"], 3)
-        self.assertEqual(breakdown.inputs["effective_working_days"], 60)
+        self.assertEqual(breakdown.inputs["effective_working_days"], 61)
 
-        # Assignment = 500 * 60 = 30000
-        self.assertEqual(self._find_step(breakdown, "Assignment Rate").amount, 30000)
+        # Assignment = 500 * 61 = 30500
+        self.assertEqual(self._find_step(breakdown, "Assignment Rate").amount, 30500)
 
-        expected_display = round(breakdown.annual_take_home / 60 * 20)
+        expected_display = round(breakdown.annual_take_home / 61 * 20)
         self.assertEqual(breakdown.display_take_home, expected_display)
 
-    def test_partial_year_no_start_month_identical_to_full_year(self):
-        # Calling with start_month=None should produce same result as not passing it
-        with_start = InsideIR35Calculator.calculate(500, 240, 25, start_month=None)
+    def test_partial_year_mid_month_start(self):
+        # Start 17 Aug (not 1 Aug) → 160 working days Aug–Apr of 252
+        # → 240*160/252 = 152 days; still 8 months touched.
+        breakdown = InsideIR35Calculator.calculate(500, 240, 25, start_date=date(2026, 8, 17))
+
+        self.assertEqual(breakdown.inputs["start_date"], "2026-08-17")
+        self.assertEqual(breakdown.inputs["contract_months"], 8)
+        self.assertEqual(breakdown.inputs["effective_working_days"], 152)
+        self.assertEqual(breakdown.inputs["contract_period"], "17 Aug 2026–5 Apr 2027 (8 months)")
+        self.assertEqual(self._find_step(breakdown, "Assignment Rate").amount, 76000)
+
+    def test_partial_year_no_start_date_identical_to_full_year(self):
+        # Calling with start_date=None should produce same result as not passing it
+        with_start = InsideIR35Calculator.calculate(500, 240, 25, start_date=None)
         without = InsideIR35Calculator.calculate(500, 240, 25)
         self.assertEqual(with_start.annual_take_home, without.annual_take_home)
         self.assertEqual(with_start.display_take_home, without.display_take_home)
@@ -219,7 +233,7 @@ class TestInsideIR35Calculator(unittest.TestCase):
     def test_salary_sacrifice_combined_with_existing_income(self):
         """Salary sacrifice works alongside existing income and partial year."""
         breakdown = InsideIR35Calculator.calculate(
-            500, 240, 25, start_month=8, existing_income=30000, salary_sacrifice=5000
+            500, 240, 25, start_date=date(2026, 8, 1), existing_income=30000, salary_sacrifice=5000
         )
 
         self.assertIn("salary_sacrifice", breakdown.inputs)
@@ -245,7 +259,8 @@ class TestInsideIR35Calculator(unittest.TestCase):
         self.assertGreater(breakdown.inputs["er_ni_saving"], 0)
 
     def test_salary_sacrifice_budget_round_trip(self):
-        """PayStream net-pay: budget = gross + er_ni + levy within ±1 rounding."""
+        """PayStream net-pay: budget = gross + er_ni + levy + pension within ±1."""
+        from payday.calculators.common import paystream_ec_max_charges
         from payday.constants import APPRENTICESHIP_LEVY_RATE
 
         for rate, sacrifice in [(300, 5000), (500, 15000), (800, 10000)]:
@@ -253,7 +268,8 @@ class TestInsideIR35Calculator(unittest.TestCase):
             gross = self._find_step(breakdown, "Gross Salary").amount
             weeks = 240 / 5
             admin_charge = round(8.40 * weeks)
-            sac_budget = rate * 240 - sacrifice - round(25 * 240 / 5) - admin_charge
+            pension_charge, pension_saving, _qe = paystream_ec_max_charges(weeks)
+            sac_budget = rate * 240 - sacrifice - round(25 * 240 / 5) - admin_charge - pension_charge - pension_saving
             assert breakdown.employer_ni is not None
             actual = gross + breakdown.employer_ni.total_er_ni + round(gross * APPRENTICESHIP_LEVY_RATE)
             self.assertAlmostEqual(actual, sac_budget, delta=1)
@@ -278,10 +294,16 @@ class TestInsideIR35Calculator(unittest.TestCase):
         self.assertNotIn("er_ni_saving", breakdown.inputs)
 
     def test_generic_sacrifice_umbrella_retains_saving(self):
-        """Generic take-home must be lower than the PayStream net-pay take-home."""
+        """Generic retains saving (no pass-back line); PayStream passes it back."""
         generic = InsideIR35Calculator.calculate(500, 240, 25, salary_sacrifice=5000)
         paystream = InsideIR35Calculator.calculate(500, 240, 25, salary_sacrifice=5000, is_paystream=True)
-        self.assertLess(generic.annual_take_home, paystream.annual_take_home)
+
+        assert generic.pension is not None
+        assert paystream.pension is not None
+        self.assertNotIn("er_ni_saving", generic.inputs)
+        self.assertGreater(paystream.inputs["er_ni_saving"], 0)
+        self.assertEqual(generic.pension.employer_contribution, 0)
+        self.assertGreater(paystream.pension.employer_contribution, 0)
 
     def test_paystream_explicit_er_ni_saving_line(self):
         """PayStream waterfall shows the ER NI saving passed back as a line."""
@@ -292,7 +314,7 @@ class TestInsideIR35Calculator(unittest.TestCase):
         self.assertEqual(breakdown.inputs["er_ni_saving"], saving.amount)
 
     def test_paystream_waterfall_balances_to_gross(self):
-        """PayStream: Assignment − S − M − admin − ref ER NI + saving − levy = gross."""
+        """PayStream: Assignment − S − M − admin − ref ER NI + saving − levy − pension = gross."""
         breakdown = InsideIR35Calculator.calculate(500, 240, 25, salary_sacrifice=5000, is_paystream=True)
         gross = self._find_step(breakdown, "Gross Salary").amount
         assignment = self._find_step(breakdown, "Assignment Rate").amount
@@ -302,8 +324,56 @@ class TestInsideIR35Calculator(unittest.TestCase):
         er_ni = -self._find_step(breakdown, "Employer NI (15%)").amount
         saving = self._find_step(breakdown, "Employer NI saving (passed back)").amount
         levy = -self._find_step(breakdown, "Apprenticeship Levy (0.5%)").amount
-        self.assertEqual(assignment - sacrifice - margin - admin - er_ni + saving - levy, gross)
+        pension = -self._find_step(breakdown, "Employer Pension").amount
+        pension_saving = -self._find_step(breakdown, "Employer Pension Saving").amount
+        expected = assignment - sacrifice - margin - admin - er_ni + saving - levy - pension - pension_saving
+        self.assertAlmostEqual(expected, gross, delta=1)
         self.assertGreater(admin, 0)
+        self.assertGreater(pension, 0)
+        self.assertGreater(pension_saving, 0)
+
+    def test_paystream_employer_pension_recorded(self):
+        """With sacrifice, PayStream EC pension charges are recorded in inputs."""
+        breakdown = InsideIR35Calculator.calculate(500, 240, 25, salary_sacrifice=5000, is_paystream=True)
+
+        from payday.calculators.common import paystream_ec_max_charges
+
+        weeks = 240 / 5
+        expected_pension, expected_saving, _qe = paystream_ec_max_charges(weeks)
+
+        assert breakdown.pension is not None
+        self.assertEqual(breakdown.inputs["employer_pension"], expected_pension)
+        self.assertEqual(breakdown.inputs["employer_pension_saving"], expected_saving)
+        self.assertEqual(breakdown.pension.employer_contribution, expected_pension)
+        self.assertTrue(breakdown.pension.eligible)
+
+    def test_paystream_employer_pension_below_qe_cap(self):
+        """Below the weekly QE cap, EC pension is 8% of QE, not the flat cap."""
+        breakdown = InsideIR35Calculator.calculate(200, 240, 25, salary_sacrifice=5000, is_paystream=True)
+
+        expected_pension = 2277
+        expected_saving = 353
+
+        assert breakdown.pension is not None
+        self.assertEqual(breakdown.pension.employer_contribution, expected_pension)
+        self.assertEqual(breakdown.inputs["employer_pension_saving"], expected_saving)
+        self.assertLess(breakdown.pension.employer_contribution, 3252)
+
+    def test_paystream_employer_pension_without_sacrifice(self):
+        """PayStream EC pension applies without sacrifice; no admin charge."""
+        breakdown = InsideIR35Calculator.calculate(500, 240, 25, is_paystream=True)
+
+        expected_pension = 3252
+        expected_saving = 504
+
+        assert breakdown.pension is not None
+        self.assertEqual(breakdown.pension.employer_contribution, expected_pension)
+        self.assertEqual(breakdown.pension.employee_contribution, 0)
+        self.assertEqual(breakdown.inputs["employer_pension_saving"], expected_saving)
+        self.assertNotIn("admin_charge", breakdown.inputs)
+        labels = {step.label for step in breakdown.steps}
+        self.assertIn("Employer Pension", labels)
+        self.assertIn("Employer Pension Saving", labels)
 
     def test_paystream_admin_charge_only_when_sacrificing(self):
         """No admin charge without a salary sacrifice."""
@@ -332,14 +402,14 @@ class TestInsideIR35Calculator(unittest.TestCase):
     # ── existing_income tests ──────────────────────────────────────────
 
     def test_partial_year_existing_backward_compatible(self):
-        no_existing = InsideIR35Calculator.calculate(500, 240, 25, start_month=8)
-        explicit_zero = InsideIR35Calculator.calculate(500, 240, 25, start_month=8, existing_income=0)
+        no_existing = InsideIR35Calculator.calculate(500, 240, 25, start_date=date(2026, 8, 1))
+        explicit_zero = InsideIR35Calculator.calculate(500, 240, 25, start_date=date(2026, 8, 1), existing_income=0)
         self.assertEqual(no_existing.annual_take_home, explicit_zero.annual_take_home)
         self.assertEqual(no_existing.display_take_home, explicit_zero.display_take_home)
 
     def test_partial_year_with_existing_income(self):
         # £500/day, 240 days/yr, £25/wk, Aug start (8mo), existing £30k
-        breakdown = InsideIR35Calculator.calculate(500, 240, 25, start_month=8, existing_income=30000)
+        breakdown = InsideIR35Calculator.calculate(500, 240, 25, start_date=date(2026, 8, 1), existing_income=30000)
 
         self.assertIn("existing_income", breakdown.inputs)
         self.assertEqual(breakdown.inputs["existing_income"], 30000)
@@ -354,7 +424,7 @@ class TestInsideIR35Calculator(unittest.TestCase):
         self.assertEqual(taxable, gross)
 
         # Income tax should be higher than without existing income
-        without = InsideIR35Calculator.calculate(500, 240, 25, start_month=8)
+        without = InsideIR35Calculator.calculate(500, 240, 25, start_date=date(2026, 8, 1))
         assert breakdown.income_tax is not None
         assert without.income_tax is not None
         self.assertGreater(breakdown.income_tax.total_tax, without.income_tax.total_tax)
@@ -366,22 +436,22 @@ class TestInsideIR35Calculator(unittest.TestCase):
         # £600/day, Aug start (8mo/160d), existing £60k
         # Without existing: ANI ≈ 82k < 100k → no taper
         # With existing:    ANI ≈ 142k > 100k → taper
-        breakdown = InsideIR35Calculator.calculate(600, 240, 25, start_month=8, existing_income=60000)
+        breakdown = InsideIR35Calculator.calculate(600, 240, 25, start_date=date(2026, 8, 1), existing_income=60000)
 
         assert breakdown.income_tax is not None
         self.assertLess(breakdown.income_tax.personal_allowance, 12570)
         self.assertTrue(breakdown.income_tax.tapered)
 
-        without = InsideIR35Calculator.calculate(600, 240, 25, start_month=8)
+        without = InsideIR35Calculator.calculate(600, 240, 25, start_date=date(2026, 8, 1))
         assert without.income_tax is not None
         self.assertFalse(without.income_tax.tapered)
 
     def test_existing_dividends_not_consuming_rate_bands(self):
         """Dividends should not consume PAYE rate bands; tax must be lower."""
         mixed = InsideIR35Calculator.calculate(
-            200, 240, 25, start_month=8, existing_income=16000, existing_dividends=15000
+            200, 240, 25, start_date=date(2026, 8, 1), existing_income=16000, existing_dividends=15000
         )
-        buggy = InsideIR35Calculator.calculate(200, 240, 25, start_month=8, existing_income=31000)
+        buggy = InsideIR35Calculator.calculate(200, 240, 25, start_date=date(2026, 8, 1), existing_income=31000)
         self.assertIn("existing_dividends", mixed.inputs)
         self.assertEqual(mixed.inputs["existing_dividends"], 15000)
         assert mixed.income_tax is not None
@@ -394,7 +464,7 @@ class TestInsideIR35Calculator(unittest.TestCase):
             600,
             240,
             25,
-            start_month=8,
+            start_date=date(2026, 8, 1),
             existing_income=10000,
             existing_dividends=200000,
         )
@@ -404,14 +474,16 @@ class TestInsideIR35Calculator(unittest.TestCase):
 
     def test_existing_income_float_stored(self):
         """Float existing_income should be stored and used correctly."""
-        breakdown = InsideIR35Calculator.calculate(500, 240, 25, start_month=8, existing_income=30000.50)
+        breakdown = InsideIR35Calculator.calculate(500, 240, 25, start_date=date(2026, 8, 1), existing_income=30000.50)
         self.assertIn("existing_income", breakdown.inputs)
         self.assertEqual(breakdown.inputs["existing_income"], 30000.50)
         self.assertGreater(breakdown.annual_take_home, 0)
 
     def test_existing_dividends_float_stored(self):
         """Float existing_dividends should be stored and used correctly."""
-        breakdown = InsideIR35Calculator.calculate(500, 240, 25, start_month=8, existing_dividends=15000.75)
+        breakdown = InsideIR35Calculator.calculate(
+            500, 240, 25, start_date=date(2026, 8, 1), existing_dividends=15000.75
+        )
         self.assertIn("existing_dividends", breakdown.inputs)
         self.assertEqual(breakdown.inputs["existing_dividends"], 15000.75)
         self.assertGreater(breakdown.annual_take_home, 0)
@@ -429,7 +501,7 @@ class TestInsideIR35Calculator(unittest.TestCase):
 
     def test_year_taxable_income_partial_year_no_existing(self):
         """Partial year with no existing income: equals gross."""
-        breakdown = InsideIR35Calculator.calculate(500, 240, 25, start_month=8)
+        breakdown = InsideIR35Calculator.calculate(500, 240, 25, start_date=date(2026, 8, 1))
         gross = self._find_step(breakdown, "Gross Salary").amount
         self.assertEqual(breakdown.year_taxable_income, gross)
         step = self._find_step(breakdown, "Year Taxable Income")
@@ -441,7 +513,7 @@ class TestInsideIR35Calculator(unittest.TestCase):
             500,
             240,
             25,
-            start_month=8,
+            start_date=date(2026, 8, 1),
             existing_income=30000,
             existing_dividends=15000,
         )
@@ -465,7 +537,7 @@ class TestInsideIR35Calculator(unittest.TestCase):
 
     def test_effective_days_on_partial_year(self):
         """effective_days=170 overrides the pro-rated 160 for an Aug start."""
-        breakdown = InsideIR35Calculator.calculate(500, 240, 25, start_month=8, effective_days=170)
+        breakdown = InsideIR35Calculator.calculate(500, 240, 25, start_date=date(2026, 8, 1), effective_days=170)
         self.assertEqual(breakdown.inputs["effective_working_days"], 170)
         self.assertEqual(self._find_step(breakdown, "Assignment Rate").amount, 85000)
         expected_display = round(breakdown.annual_take_home / 170 * 20)
@@ -478,8 +550,8 @@ class TestInsideIR35Calculator(unittest.TestCase):
 
     def test_effective_days_defaults_to_none(self):
         """Omitting effective_days keeps old pro-rate behavior."""
-        default = InsideIR35Calculator.calculate(500, 240, 25, start_month=8)
-        explicit_none = InsideIR35Calculator.calculate(500, 240, 25, start_month=8, effective_days=None)
+        default = InsideIR35Calculator.calculate(500, 240, 25, start_date=date(2026, 8, 1))
+        explicit_none = InsideIR35Calculator.calculate(500, 240, 25, start_date=date(2026, 8, 1), effective_days=None)
         self.assertEqual(default.annual_take_home, explicit_none.annual_take_home)
         self.assertEqual(
             default.inputs["effective_working_days"],

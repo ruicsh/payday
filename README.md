@@ -71,8 +71,8 @@ For contractors working through an umbrella company. The umbrella sits between t
 | Day rate                   | —                     | Daily contract rate                                                                                                          |
 | Working days/year          | auto (252 − days‑off) | Days you work per year; auto‑computed from weekdays minus 9 E&W bank holidays, then subtracting days‑off (default 25 → ~227) |
 | Umbrella weekly margin     | £25                   | Weekly umbrella company fee                                                                                                  |
-| Is your umbrella PayStream? | No                   | PayStream uses a net-pay salary-sacrifice model: the employer NI saving is passed back as additional gross pay, and a weekly admin charge (£7 + VAT) applies when sacrificing. Generic umbrellas reduce gross directly and retain the saving. |
-| Start month                | None                  | Month contract starts (1–12) for mid-year proration                                                                          |
+| Is your umbrella PayStream? | No                   | PayStream uses a net-pay salary-sacrifice model: the employer NI saving is passed back as additional gross pay, a weekly admin charge (£7 + VAT) applies when sacrificing, and the Employer Contribution workplace pension (8% of qualifying earnings, capped weekly) plus the retained Employer Pension Saving is deducted. Generic umbrellas reduce gross directly and retain the saving. |
+| Start date                 | None                  | Contract start date (`YYYY-MM-DD`, within the tax year) for mid-year proration by exact working days from that date        |
 | Existing employment income | £0                    | Income already earned this tax year                                                                                          |
 | Existing dividend income   | £0                    | Dividends already received this tax year                                                                                     |
 | Other taxable income       | £0                    | All other taxable income (savings interest, property, etc.); reduces remaining Personal Allowance/rate bands and feeds the Annual Allowance taper |
@@ -102,7 +102,7 @@ For contractors working through an umbrella company. The umbrella sits between t
   20-Day Take-Home                  £N
 ```
 
-**PayStream (`is_paystream: true`):** salary sacrifice uses a net-pay pot — the sacrifice comes off the assignment before employer costs, so the employer NI saving is passed back to you and shown as an explicit `Employer NI saving (passed back)` line. A weekly admin charge of **£7.00 + 20% VAT (£8.40)** applies while sacrificing. PayStream also allows the sacrifice to be set as a fixed **per-day amount** (`daily_salary_sacrifice` in config, e.g. `"daily_salary_sacrifice": 50` → £50 × net working days); this is accepted only when `is_paystream` is true and cannot be combined with `monthly_salary_sacrifice`. A **generic umbrella** instead reduces gross directly by the sacrifice and retains the employer-cost saving.
+**PayStream (`is_paystream: true`):** salary sacrifice uses a net-pay pot — the sacrifice comes off the assignment before employer costs, so the employer NI saving is passed back to you and shown as an explicit `Employer NI saving (passed back)` line. A weekly admin charge of **£7.00 + 20% VAT (£8.40)** applies while sacrificing, together with the Employer Contribution workplace pension (8% of qualifying earnings, capped weekly) and the retained Employer Pension Saving, shown as explicit lines. PayStream also allows the sacrifice to be set as a fixed **per-day amount** (`daily_salary_sacrifice` in config, e.g. `"daily_salary_sacrifice": 50` → £50 × net working days); this is accepted only when `is_paystream` is true and cannot be combined with `monthly_salary_sacrifice`. A **generic umbrella** instead reduces gross directly by the sacrifice and retains the employer-cost saving.
 
 ### 3. Outside IR35 (Limited Company)
 
@@ -306,7 +306,7 @@ All fields are optional.
 | `mode`                     | string or int       | `"paye"` / `"inside_ir35"` / `"outside_ir35"` / `"sole_trader"` or `1` / `2` / `3` / `4`         |
 | `salary`                   | int or null         | Annual gross salary (PAYE only)                                                                  |
 | `day_rate`                 | int or null         | Daily contract rate (IR35 / Sole Trader)                                                         |
-| `start_month`              | int or null         | `1`–`12`, or `null`/`true` for full tax year                                                      |
+| `start_date`               | str, bool, or null  | ISO contract start date `YYYY-MM-DD` within the tax year (2026-04-06 to 2027-04-05), or `null`/`true` for full tax year. Mid-year working days are counted exactly from this date (Mon–Fri minus bank holidays) |
 | `existing_income`          | float, int, or null | Income already earned this tax year (≥ 0); `true` = £0                                           |
 | `existing_dividends`       | float, int, or null | Dividends already received (≥ 0); `true` = £0                                                    |
 | `existing_self_employment` | float, int, or null | Self-employment profit already earned (≥ 0, Sole Trader only); `true` = £0                      |
@@ -314,7 +314,7 @@ All fields are optional.
 | `days_off`                 | int or null         | Non-working days (≥ 0); `true` = default 25                                                      |
 | `working_days`             | int or null         | Net working days (≥ 1); `true` or absent = auto-computed from `days_off`                         |
 | `umbrella_margin`          | int or null         | Weekly umbrella fee (≥ 0, IR35 only); `true` = default £25                                       |
-| `is_paystream`             | bool or null        | `true` = PayStream umbrella (net-pay salary sacrifice + £7+VAT weekly admin charge). `false` = generic umbrella (direct gross reduction). `null` prompts. |
+| `is_paystream`             | bool or null        | `true` = PayStream umbrella (net-pay salary sacrifice + £7+VAT weekly admin charge + Employer Contribution pension). `false` = generic umbrella (direct gross reduction). `null` prompts. |
 | `salary_sacrifice_enabled` | bool or null        | `true` enables salary sacrifice. `false` *or* `null` skips sacrifice entirely — no prompt, £0.  |
 | `monthly_salary_sacrifice` | int or str or null  | Monthly amount, `"max"`, or `"auto"` (`true` = `"auto"`). Mutually exclusive with `daily_*`. `"max"` is capped at the tapered Annual Allowance. |
 | `daily_salary_sacrifice`   | int or str or null  | Per-day amount (PayStream only), `"max"`, or `"auto"` (`true` = `"auto"`). Mutually exclusive with `monthly_*`. `"max"` is capped at the tapered Annual Allowance. |
@@ -424,7 +424,7 @@ All undergraduate plans (1/2/4/5) repay **9%** above their thresholds (£26,900 
 {
   "mode": "outside_ir35",
   "day_rate": 800,
-  "start_month": 10,
+  "start_date": "2026-10-01",
   "days_off": 20,
   "existing_income": 15000,
   "director_pension": 20000
@@ -489,7 +489,8 @@ All undergraduate plans (1/2/4/5) repay **9%** above their thresholds (£26,900 
 - **`daily_salary_sacrifice` requires `is_paystream: true`** and is rejected for generic umbrellas. It also needs `working_days` (or `days_off`) to convert per-day to annual.
 - **`monthly_*` and `daily_*` are mutually exclusive** — setting both fails validation.
 - **`income_target: false` is not an error** — it deliberately means "no cap, maximise the pension". Every other field's `false` is rejected.
-- `start_month`, `days_off`, `umbrella_margin`, `working_days`, `existing_*`, `director_salary`, `company_expenses`, `retained_profit`, `director_pension`, `business_expenses`, `personal_pension`, and the sacrifice amounts all accept `true` as "use the default".
+- `start_date`, `days_off`, `umbrella_margin`, `working_days`, `existing_*`, `director_salary`, `company_expenses`, `retained_profit`, `director_pension`, `business_expenses`, `personal_pension`, and the sacrifice amounts all accept `true` as "use the default".
+- **`start_date` replaces `start_month`** (breaking change): give an exact ISO date (`"2026-08-17"`) within the selected tax year; dates outside it are rejected. Working days are counted from that exact date, and the contract period label shows it (e.g. `17 Aug 2026–5 Apr 2027 (8 months)`); `contract_months` still counts calendar months touched (a mid-month start counts its first month).
 - **Student loan collection differs by mode:** PAYE & Inside IR35 deduct via PAYE on gross salary; Outside IR35 collects via Self Assessment on total income (salary + dividends) — all post-CT dividends count, and the threshold is reduced by `existing_income` + `existing_dividends`; Sole Trader collects via Self Assessment on taxable profit + existing income/self-employment. For PAYE/Inside IR35 the loan is calculated on income **after** salary sacrifice.
 - **Sole Trader pension vs expenses:** `personal_pension` reduces Income Tax (relief at source) but is **not** an allowable expense for Class 4 NI, which is charged on trading profit before pension. `business_expenses` reduce both.
 - **Annual Allowance taper:** all pension inputs (`salary_sacrifice`, `director_pension`, `personal_pension`) are capped at the tapered Annual Allowance — £60k standard, reduced by £1 per £2 of adjusted income over £260k (when threshold income >£200k), floored at £10k. `other_income` (savings, property, etc.) counts towards `threshold`/`adjusted` income, so it can trigger the taper even when employment/self-employment income alone does not. The waterfall shows `Annual Allowance (tapered to £N)` when the taper applies.

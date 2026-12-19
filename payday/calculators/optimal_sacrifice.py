@@ -1,4 +1,4 @@
-from payday.calculators.common import budget_for_gross_salary
+from payday.calculators.common import budget_for_gross_salary, paystream_ec_charges
 from payday.tax_years import TAX_YEAR_2026_27, TaxYear
 
 
@@ -77,6 +77,7 @@ def calc_optimal_sacrifice_inside_ir35(
     existing_dividends: float = 0,
     other_income: float = 0,
     admin_charge: int = 0,
+    weeks: float = 0,
     tax_year: TaxYear = TAX_YEAR_2026_27,
 ) -> int:
     """Return the optimal annual sacrifice so ANI is at or under the cap.
@@ -113,6 +114,8 @@ def calc_optimal_sacrifice_inside_ir35(
         admin_charge: Annual PayStream salary-sacrifice admin charge
             (weekly £8.40 incl. VAT), deducted from the budget alongside
             the margin. Defaults to 0.
+        weeks: Contract weeks for the PayStream EC pension charge at
+            the target gross. Defaults to 0 (no pension charge).
         tax_year: Tax year whose rates apply. Defaults to
             ``TAX_YEAR_2026_27``.
 
@@ -134,9 +137,10 @@ def calc_optimal_sacrifice_inside_ir35(
 
     target_budget = inverse_solve_gross_salary(round(target_gross), include_er_pension=False, tax_year=tax_year)
 
-    sacrifice = annual_assignment - target_budget - annual_margin - admin_charge
+    pension_total = sum(paystream_ec_charges(round(target_gross), weeks, tax_year=tax_year)[:2])
+    sacrifice = annual_assignment - target_budget - annual_margin - admin_charge - pension_total
     # Clamp to feasible range: at least 0, at most budget − 1
-    budget = annual_assignment - annual_margin - admin_charge
+    budget = annual_assignment - annual_margin - admin_charge - pension_total
     sacrifice = max(0, min(sacrifice, budget - 1))
     sacrifice = min(sacrifice, tax_year.annual_allowance)
     return sacrifice

@@ -28,9 +28,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   calculator classes.
 - `Installation`, `Quick Start`, and `Development` sections in `README.md`.
 - This changelog.
+- PayStream Employer Contribution pension in the Inside IR35 model: 8% of
+  qualifying earnings (capped weekly) and retained Employer Pension Saving
+  deducted from the assignment budget and shown as explicit waterfall
+  lines, with the pension amount included in Annual Allowance adjusted
+  income.
 
 ### Changed
 
+- **Breaking:** `start_month` (1–12) replaced by `start_date`
+  (`YYYY-MM-DD`) everywhere — config key, interactive prompt
+  (`prompt_start_date`), calculator `start_date` parameters, and
+  recorded breakdown inputs. The date must fall within the selected
+  tax year. Mid-year working days are now counted exactly from the
+  start date (Mon–Fri minus bank holidays to 5 April) instead of
+  pro-rated by whole months; period labels show the exact date
+  (e.g. `17 Aug 2026–5 Apr 2027 (8 months)`), with `contract_months`
+  still counting calendar months touched. `months_in_tax_year`,
+  `pro_rate_days`, and `contract_start_date` are removed in favour of
+  `months_in_tax_year_from`, `parse_start_date`, and
+  `validate_start_date`.
 - `payday/constants.py` values are now aliases of
   `TAX_YEAR_2026_27` fields (same names/values; new code should take a
   `TaxYear` parameter instead of importing them).
