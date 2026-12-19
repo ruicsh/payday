@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        python-version: ["3.12", "3.13"]
 
     steps:
       - uses: actions/checkout@v5
@@ -33,13 +33,13 @@ jobs:
         run: uv pip install ruff==0.15.16 pyright==1.1.410
 
       - name: Lint
-        run: uv run ruff check payday/
+        run: uv run ruff check payday/ tests/
 
       - name: Check formatting
-        run: uv run ruff format --check payday/
+        run: uv run ruff format --check payday/ tests/
 
       - name: Type check
         run: uv run pyright payday/
 
       - name: Test
-        run: uv run python -m unittest discover -v -s payday/tests
+        run: uv run python -m unittest discover -v -s tests

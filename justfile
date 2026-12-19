@@ -4,11 +4,11 @@ default:
 
 # Lint
 lint:
-    uv run --with ruff==0.15.16 ruff check payday/
+    uv run --with ruff==0.15.16 ruff check payday/ tests/
 
 # Format code
 format:
-    uv run --with ruff==0.15.16 ruff format payday/
+    uv run --with ruff==0.15.16 ruff format payday/ tests/
 
 # Type check
 typecheck:
@@ -16,7 +16,7 @@ typecheck:
 
 # Run tests
 test:
-    uv run python -m unittest discover -v -s payday/tests
+    uv run python -m unittest discover -v -s tests
 
 # Run payday (default config: payday.json)
 run config="payday.json":
@@ -30,3 +30,4 @@ check: lint format typecheck test
 clean:
     find payday -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
     find payday -type d -name .ruff_cache -exec rm -rf {} + 2>/dev/null || true
+    find tests -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
