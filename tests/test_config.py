@@ -1,11 +1,13 @@
-import unittest
 import json
 import os
 import shutil
 import tempfile
+import unittest
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
-from payday.config import load_config, generate_template
+
+from payday.config import generate_template, load_config
 
 
 class TestLoadConfig(unittest.TestCase):
@@ -84,6 +86,62 @@ class TestLoadConfig(unittest.TestCase):
         finally:
             os.unlink(path)
 
+    def test_negative_monthly_salary_sacrifice_raises(self):
+        data = {"monthly_salary_sacrifice": -500}
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
+            json.dump(data, f)
+            path = f.name
+        try:
+            with self.assertRaises(ValueError):
+                load_config(path)
+        finally:
+            os.unlink(path)
+
+    def test_negative_daily_salary_sacrifice_raises(self):
+        data = {"daily_salary_sacrifice": -500}
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
+            json.dump(data, f)
+            path = f.name
+        try:
+            with self.assertRaises(ValueError):
+                load_config(path)
+        finally:
+            os.unlink(path)
+
+    def test_nan_existing_income_raises(self):
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
+            f.write('{"mode": "paye", "existing_income": NaN}')
+            path = f.name
+        try:
+            with self.assertRaises(ValueError):
+                load_config(path)
+        finally:
+            os.unlink(path)
+
+    def test_infinite_other_income_raises(self):
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
+            f.write('{"other_income": Infinity}')
+            path = f.name
+        try:
+            with self.assertRaises(ValueError):
+                load_config(path)
+        finally:
+            os.unlink(path)
+
+    def test_directory_path_raises_value_error(self):
+        with self.assertRaises(ValueError):
+            load_config(tempfile.gettempdir())
+
+    def test_non_utf8_config_raises_value_error(self):
+        with tempfile.NamedTemporaryFile(mode="wb", suffix=".json", delete=False) as f:
+            f.write(b"\xff\xfe{}")
+            path = f.name
+        try:
+            with self.assertRaises(ValueError):
+                load_config(path)
+        finally:
+            os.unlink(path)
+
     def test_mode_as_int(self):
         data = {"mode": 2}
         with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
@@ -132,9 +190,7 @@ class TestLoadConfig(unittest.TestCase):
     def test_monthly_sacrifice_valid_keywords(self):
         for kw in ("max", "auto"):
             data = {"mode": "paye", "monthly_salary_sacrifice": kw}
-            with tempfile.NamedTemporaryFile(
-                mode="w", suffix=".json", delete=False
-            ) as f:
+            with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
                 json.dump(data, f)
                 path = f.name
             try:
@@ -159,9 +215,7 @@ class TestLoadConfig(unittest.TestCase):
     def test_daily_sacrifice_valid_keywords(self):
         for kw in ("max", "auto"):
             data = {"mode": "inside_ir35", "daily_salary_sacrifice": kw}
-            with tempfile.NamedTemporaryFile(
-                mode="w", suffix=".json", delete=False
-            ) as f:
+            with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
                 json.dump(data, f)
                 path = f.name
             try:
@@ -215,9 +269,7 @@ class TestLoadConfig(unittest.TestCase):
             data = {} if field == "mode" else {"mode": "paye", field: True}
             if field == "mode":
                 data = {"mode": True}
-            with tempfile.NamedTemporaryFile(
-                mode="w", suffix=".json", delete=False
-            ) as f:
+            with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
                 json.dump(data, f)
                 path = f.name
             try:
@@ -244,9 +296,7 @@ class TestLoadConfig(unittest.TestCase):
         ]
         for field in fields_with_defaults:
             data = {"mode": "paye", field: True}
-            with tempfile.NamedTemporaryFile(
-                mode="w", suffix=".json", delete=False
-            ) as f:
+            with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
                 json.dump(data, f)
                 path = f.name
             try:
@@ -277,9 +327,7 @@ class TestLoadConfig(unittest.TestCase):
         ]
         for field in fields:
             data = {"mode": "paye", field: False}
-            with tempfile.NamedTemporaryFile(
-                mode="w", suffix=".json", delete=False
-            ) as f:
+            with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
                 json.dump(data, f)
                 path = f.name
             try:
@@ -446,9 +494,7 @@ class TestLoadConfig(unittest.TestCase):
     def test_region_scotland_accepted(self):
         for val in ("scotland", "england", "wales", "northern_ireland", "rest_of_uk"):
             data = {"mode": "paye", "region": val}
-            with tempfile.NamedTemporaryFile(
-                mode="w", suffix=".json", delete=False
-            ) as f:
+            with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
                 json.dump(data, f)
                 path = f.name
             try:
@@ -498,9 +544,7 @@ class TestLoadConfig(unittest.TestCase):
     def test_student_loan_plan_valid_accepted(self):
         for plan in ("plan1", "plan2", "plan4", "plan5"):
             data = {"mode": "paye", "student_loan_plan": plan}
-            with tempfile.NamedTemporaryFile(
-                mode="w", suffix=".json", delete=False
-            ) as f:
+            with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
                 json.dump(data, f)
                 path = f.name
             try:
@@ -537,9 +581,7 @@ class TestLoadConfig(unittest.TestCase):
     def test_student_loan_plan_invalid_rejected(self):
         for bad in ("plan3", "plan6", "undergrad", "", "1"):
             data = {"mode": "paye", "student_loan_plan": bad}
-            with tempfile.NamedTemporaryFile(
-                mode="w", suffix=".json", delete=False
-            ) as f:
+            with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
                 json.dump(data, f)
                 path = f.name
             try:
@@ -635,9 +677,7 @@ class TestLoadConfig(unittest.TestCase):
     def test_ni_category_valid_accepted(self):
         for cat in ("A", "B", "C", "Z"):
             data = {"mode": "paye", "ni_category": cat}
-            with tempfile.NamedTemporaryFile(
-                mode="w", suffix=".json", delete=False
-            ) as f:
+            with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
                 json.dump(data, f)
                 path = f.name
             try:
@@ -686,9 +726,7 @@ class TestLoadConfig(unittest.TestCase):
     def test_ni_category_invalid_rejected(self):
         for bad in ("X", "AA", "", "1", "J", "H", "M", "V"):
             data = {"mode": "paye", "ni_category": bad}
-            with tempfile.NamedTemporaryFile(
-                mode="w", suffix=".json", delete=False
-            ) as f:
+            with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
                 json.dump(data, f)
                 path = f.name
             try:
@@ -700,9 +738,7 @@ class TestLoadConfig(unittest.TestCase):
     def test_ni_category_wrong_type_rejected(self):
         for bad in (1, True, 3.5):
             data = {"mode": "paye", "ni_category": bad}
-            with tempfile.NamedTemporaryFile(
-                mode="w", suffix=".json", delete=False
-            ) as f:
+            with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
                 json.dump(data, f)
                 path = f.name
             try:
@@ -780,7 +816,7 @@ class TestContractSelection(unittest.TestCase):
         __main__.CONTRACTS_DIR = self._orig_dir
         shutil.rmtree(self._tmpdir)
 
-    def _write_contract(self, name, data):
+    def _write_contract(self, name: str, data: dict[str, Any]) -> str:
         path = os.path.join(self._tmpdir, name)
         with open(path, "w") as f:
             json.dump(data, f)

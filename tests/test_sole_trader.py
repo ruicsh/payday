@@ -1,5 +1,8 @@
 import unittest
+from typing import NoReturn
+
 from payday.calculators.sole_trader import SoleTraderCalculator
+from payday.models import SalaryBreakdown, StepLine
 from payday.national_insurance import calc_class4_ni
 
 
@@ -68,7 +71,7 @@ class TestClass4NI(unittest.TestCase):
 
 
 class TestSoleTraderCalculator(unittest.TestCase):
-    def _find_step(self, breakdown, label):
+    def _find_step(self, breakdown: SalaryBreakdown, label: str) -> StepLine:
         for step in breakdown.steps:
             if step.label == label:
                 return step
@@ -114,43 +117,43 @@ class TestSoleTraderCalculator(unittest.TestCase):
         self.assertIn("business_expenses", with_exp.inputs)
 
     def test_business_expenses_exceeds_turnover_clamps_to_zero(self):
-        b = SoleTraderCalculator.calculate(
-            100, 100, business_expenses=20_000
-        )  # turnover 10k
+        b = SoleTraderCalculator.calculate(100, 100, business_expenses=20_000)  # turnover 10k
         self.assertEqual(self._find_step(b, "Trading Profit").amount, 0)
         self.assertEqual(b.annual_take_home, 0)
         assert b.class4_ni is not None
         self.assertEqual(b.class4_ni.total_ni, 0)
 
-    def test_personal_pension_reduces_taxable_profit_not_class4(self):
+    def test_personal_pension_extends_band_not_profit(self):
+        # Net £20,000 RAS pension (gross £25,000): trading profit is NOT
+        # reduced; relief is given by extending the basic-rate band by
+        # the gross contribution (FA 2004 s192(4)).
         base = SoleTraderCalculator.calculate(500, 240)
         with_pension = SoleTraderCalculator.calculate(500, 240, personal_pension=20_000)
-        self.assertEqual(
-            self._find_step(with_pension, "Personal Pension").amount, -20_000
-        )
-        self.assertEqual(
-            self._find_step(with_pension, "Taxable Profit").amount, 100_000
-        )
+        self.assertEqual(self._find_step(with_pension, "Personal Pension").amount, -20_000)
+        self.assertEqual(self._find_step(with_pension, "Taxable Profit").amount, 120_000)
         # Class 4 is on trading profit (120k) in both cases
         assert with_pension.class4_ni is not None
         assert base.class4_ni is not None
         self.assertEqual(with_pension.class4_ni.total_ni, base.class4_ni.total_ni)
         assert with_pension.income_tax is not None
         assert base.income_tax is not None
-        self.assertLess(with_pension.income_tax.total_tax, base.income_tax.total_tax)
+        # £120k: ANI £95k after gross pension => PA full; basic
+        # 37,700+25,000=62,700@20% + 44,730@40% = 30,432.
+        # Base: PA tapered to £2,570 at £120k ANI => tax 39,432.
+        self.assertEqual(with_pension.income_tax.total_tax, 30_432)
+        self.assertEqual(base.income_tax.total_tax, 39_432)
         self.assertIn("personal_pension", with_pension.inputs)
 
-    def test_personal_pension_capped_at_60k(self):
+    def test_personal_pension_capped_at_annual_allowance(self):
+        # Input is net paid; £60,000 AA is gross => max net £48,000.
         b = SoleTraderCalculator.calculate(500, 240, personal_pension=100_000)
-        self.assertEqual(self._find_step(b, "Personal Pension").amount, -60_000)
-        self.assertEqual(b.inputs["personal_pension"], 60_000)
+        self.assertEqual(self._find_step(b, "Personal Pension").amount, -48_000)
+        self.assertEqual(b.inputs["personal_pension"], 48_000)
 
     def test_personal_pension_greater_than_profit(self):
-        b = SoleTraderCalculator.calculate(
-            100, 100, personal_pension=20_000
-        )  # turnover 10k
-        # trading 10k, pension 20k => taxable 0, IT 0, Class4 0 (10k below LPL)
-        self.assertEqual(self._find_step(b, "Taxable Profit").amount, 0)
+        b = SoleTraderCalculator.calculate(100, 100, personal_pension=20_000)  # turnover 10k
+        # trading 10k stays taxable (below PA) => IT 0, Class4 0 (below LPL)
+        self.assertEqual(self._find_step(b, "Taxable Profit").amount, 10_000)
         assert b.income_tax is not None
         self.assertEqual(b.income_tax.total_tax, 0)
         assert b.class4_ni is not None
@@ -158,9 +161,7 @@ class TestSoleTraderCalculator(unittest.TestCase):
 
     def test_existing_self_employment_consumes_bands(self):
         without = SoleTraderCalculator.calculate(500, 240)
-        with_se = SoleTraderCalculator.calculate(
-            500, 240, existing_self_employment=20_000
-        )
+        with_se = SoleTraderCalculator.calculate(500, 240, existing_self_employment=20_000)
         self.assertIn("existing_self_employment", with_se.inputs)
         # Class 4 incremental should be lower when existing covers part of band
         assert with_se.class4_ni is not None
@@ -173,11 +174,7 @@ class TestSoleTraderCalculator(unittest.TestCase):
             with_se.year_taxable_income,
             with_se.inputs["existing_self_employment"]
             + 120_000
-            - (
-                with_se.inputs.get("personal_pension", 0)
-                if "personal_pension" in with_se.inputs
-                else 0
-            ),
+            - (with_se.inputs.get("personal_pension", 0) if "personal_pension" in with_se.inputs else 0),
         )
 
     def test_existing_income_only_consumes_it(self):
@@ -233,9 +230,9 @@ class TestSoleTraderCalculator(unittest.TestCase):
             business_expenses=10_000,
             personal_pension=5_000,
         )
-        # turnover 500*160=80k, trading 70k, taxable 65k, +15k existing =80k? Wait existing is income+SE
-        # Actually calculation: trading 70k, pension 5k => taxable 65k, year_taxable =65k+10k+5k=80k
-        self.assertEqual(b.year_taxable_income, 80_000)
+        # turnover 500*160=80k, trading 70k; RAS pension does not reduce
+        # taxable income, so year_taxable = 70k+10k+5k existing = 85k
+        self.assertEqual(b.year_taxable_income, 85_000)
 
     def test_scotland_region(self):
         rUK = SoleTraderCalculator.calculate(500, 240)
@@ -259,9 +256,7 @@ class TestSoleTraderCalculator(unittest.TestCase):
 
     def test_postgraduate_loan_stacks(self):
         base = SoleTraderCalculator.calculate(500, 240, student_loan_plan="plan2")
-        stacked = SoleTraderCalculator.calculate(
-            500, 240, student_loan_plan="plan2", postgraduate_loan=True
-        )
+        stacked = SoleTraderCalculator.calculate(500, 240, student_loan_plan="plan2", postgraduate_loan=True)
         self.assertIn("postgraduate_loan", stacked.inputs)
         self.assertLess(stacked.annual_take_home, base.annual_take_home)
 
@@ -273,15 +268,14 @@ class TestSoleTraderCalculator(unittest.TestCase):
 class TestSoleTraderConfig(unittest.TestCase):
     def test_load_sole_trader_mode_string_and_int(self):
         import json
-        import tempfile
         import os
+        import tempfile
+
         from payday.config import load_config
 
         for mode in ("sole_trader", 4):
             data = {"mode": mode, "day_rate": 500}
-            with tempfile.NamedTemporaryFile(
-                mode="w", suffix=".json", delete=False
-            ) as f:
+            with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
                 json.dump(data, f)
                 path = f.name
             try:
@@ -293,8 +287,9 @@ class TestSoleTraderConfig(unittest.TestCase):
 
     def test_new_fields_roundtrip(self):
         import json
-        import tempfile
         import os
+        import tempfile
+
         from payday.config import load_config
 
         data = {
@@ -317,8 +312,9 @@ class TestSoleTraderConfig(unittest.TestCase):
 
     def test_invalid_mode_5_rejected(self):
         import json
-        import tempfile
         import os
+        import tempfile
+
         from payday.config import load_config
 
         data = {"mode": 5}
@@ -334,18 +330,19 @@ class TestSoleTraderConfig(unittest.TestCase):
 
 class TestSoleTraderCLI(unittest.TestCase):
     def test_select_mode_sole_trader(self):
-        from payday.cli import select_mode
+        from payday.command_line_interface import select_mode
 
         self.assertEqual(select_mode({"mode": "sole_trader"}), 4)
         self.assertEqual(select_mode({"mode": 4}), 4)
 
     def test_run_once_sole_trader_config(self):
-        from unittest.mock import patch
         from io import StringIO
-        from payday.cli import run_once
+        from unittest.mock import patch
+
+        from payday.command_line_interface import run_once
         from payday.models import SalaryBreakdown
 
-        with patch("payday.cli.SoleTraderCalculator.calculate") as mock_calc:
+        with patch("payday.command_line_interface.SoleTraderCalculator.calculate") as mock_calc:
             mock_calc.return_value = SalaryBreakdown(
                 mode="Sole Trader",
                 inputs={},
@@ -364,17 +361,19 @@ class TestSoleTraderCLI(unittest.TestCase):
                 "days_off": 25,
                 "working_days": 200,
             }
+
+            def _unexpected_input(prompt: str) -> NoReturn:
+                self.fail(f"unexpected prompt {prompt}")
+
             with patch("sys.stdout", new_callable=StringIO):
                 with patch(
                     "builtins.input",
-                    side_effect=lambda x: self.fail(f"unexpected prompt {x}"),
+                    side_effect=_unexpected_input,
                 ):
                     # Should not prompt
                     pass
                 # run_once with mocked input that should not be called
-                with patch(
-                    "builtins.input", side_effect=Exception("unexpected prompt")
-                ):
+                with patch("builtins.input", side_effect=Exception("unexpected prompt")):
                     try:
                         run_once(config)
                     except Exception as e:
@@ -389,8 +388,8 @@ class TestSoleTraderCLI(unittest.TestCase):
 
 class TestSoleTraderFormatter(unittest.TestCase):
     def test_sole_trader_title_and_turnover_context(self):
-        from payday.models import SalaryBreakdown, StepLine
         from payday.formatters import format_breakdown
+        from payday.models import SalaryBreakdown, StepLine
 
         steps = [
             StepLine("Turnover", 120000),
@@ -408,8 +407,8 @@ class TestSoleTraderFormatter(unittest.TestCase):
         self.assertIn("(£500/day × 240 days)", out)
 
     def test_scotland_suffix(self):
-        from payday.models import SalaryBreakdown
         from payday.formatters import format_breakdown
+        from payday.models import SalaryBreakdown
 
         b = SalaryBreakdown(
             mode="Sole Trader",
@@ -424,7 +423,7 @@ class TestSoleTraderFormatter(unittest.TestCase):
 class TestPaymentsOnAccount(unittest.TestCase):
     """Payments on Account — https://www.gov.uk/understand-self-assessment-bill/payments-on-account"""
 
-    def _find_step(self, breakdown, label):
+    def _find_step(self, breakdown: SalaryBreakdown, label: str) -> StepLine:
         for step in breakdown.steps:
             if step.label == label:
                 return step
@@ -437,9 +436,7 @@ class TestPaymentsOnAccount(unittest.TestCase):
         bill = b.income_tax.total_tax + b.class4_ni.total_ni
         self.assertGreater(bill, 1_000)
         self.assertEqual(b.self_assessment_cash_needed, bill * 2)
-        self.assertEqual(
-            self._find_step(b, "Cash Needed for Self Assessment").amount, bill * 2
-        )
+        self.assertEqual(self._find_step(b, "Cash Needed for Self Assessment").amount, bill * 2)
         self.assertEqual(b.inputs["self_assessment_bill"], bill)
         self.assertEqual(b.inputs["self_assessment_cash_needed"], bill * 2)
         self.assertTrue(b.inputs["is_first_year_sole_trader"])
@@ -451,9 +448,7 @@ class TestPaymentsOnAccount(unittest.TestCase):
         bill = b.income_tax.total_tax + b.class4_ni.total_ni
         self.assertLessEqual(bill, 1_000)
         self.assertEqual(b.self_assessment_cash_needed, bill)
-        self.assertEqual(
-            self._find_step(b, "Cash Needed for Self Assessment").amount, bill
-        )
+        self.assertEqual(self._find_step(b, "Cash Needed for Self Assessment").amount, bill)
         # inputs always exposed even when no POA triggered
         self.assertEqual(b.inputs["self_assessment_cash_needed"], bill)
 
@@ -464,9 +459,7 @@ class TestPaymentsOnAccount(unittest.TestCase):
         bill = b.income_tax.total_tax + b.class4_ni.total_ni
         self.assertGreater(bill, 1_000)
         self.assertEqual(b.self_assessment_cash_needed, bill)
-        self.assertEqual(
-            self._find_step(b, "Cash Needed for Self Assessment").amount, bill
-        )
+        self.assertEqual(self._find_step(b, "Cash Needed for Self Assessment").amount, bill)
         self.assertNotIn("is_first_year_sole_trader", b.inputs)
         # but cash figure still exposed
         self.assertEqual(b.inputs["self_assessment_cash_needed"], bill)
@@ -478,20 +471,12 @@ class TestPaymentsOnAccount(unittest.TestCase):
         # Just under vs just over using calibrated day rates (60→476, 70→1100)
         under = SoleTraderCalculator.calculate(60, 240, is_first_year_sole_trader=True)
         over = SoleTraderCalculator.calculate(70, 240, is_first_year_sole_trader=True)
-        self.assertEqual(
-            under.self_assessment_cash_needed, under.inputs["self_assessment_bill"]
-        )
-        self.assertEqual(
-            over.self_assessment_cash_needed, over.inputs["self_assessment_bill"] * 2
-        )
+        self.assertEqual(under.self_assessment_cash_needed, under.inputs["self_assessment_bill"])
+        self.assertEqual(over.self_assessment_cash_needed, over.inputs["self_assessment_bill"] * 2)
 
     def test_student_loan_excluded_from_poa_base(self):
-        b_no_sl = SoleTraderCalculator.calculate(
-            500, 240, is_first_year_sole_trader=True
-        )
-        b_sl = SoleTraderCalculator.calculate(
-            500, 240, student_loan_plan="plan2", is_first_year_sole_trader=True
-        )
+        b_no_sl = SoleTraderCalculator.calculate(500, 240, is_first_year_sole_trader=True)
+        b_sl = SoleTraderCalculator.calculate(500, 240, student_loan_plan="plan2", is_first_year_sole_trader=True)
         assert b_no_sl.income_tax is not None
         assert b_no_sl.class4_ni is not None
         assert b_sl.income_tax is not None
@@ -516,15 +501,14 @@ class TestPaymentsOnAccount(unittest.TestCase):
 
     def test_is_first_year_config_roundtrip(self):
         import json
-        import tempfile
         import os
+        import tempfile
+
         from payday.config import load_config
 
         for val in (True, False):
             data = {"mode": "sole_trader", "is_first_year_sole_trader": val}
-            with tempfile.NamedTemporaryFile(
-                mode="w", suffix=".json", delete=False
-            ) as f:
+            with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
                 json.dump(data, f)
                 path = f.name
             try:
@@ -536,8 +520,9 @@ class TestPaymentsOnAccount(unittest.TestCase):
 
     def test_is_first_year_invalid_type_rejected(self):
         import json
-        import tempfile
         import os
+        import tempfile
+
         from payday.config import load_config
 
         data = {"mode": "sole_trader", "is_first_year_sole_trader": "yes"}

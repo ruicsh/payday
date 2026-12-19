@@ -1,4 +1,5 @@
 import unittest
+
 from payday.dividend_tax import calc_dividend_tax
 from payday.models import DividendTaxResult
 
@@ -41,18 +42,18 @@ class TestDividendTax(unittest.TestCase):
         self.assertEqual(res.higher_band, 9730)
 
     def test_high_dividends_cross_into_additional(self):
-        # Salary 12570, PA=12570 (total income 212570, fully tapered to 0)
+        # Salary 12570, PA=0 (total income 212570, fully tapered)
         # taxable_salary = 12570 (since PA=0)
-        # Taxable dividends = 200000, allowance = 500, remaining = 199500
-        # Basic band: 37700 total, 12570 consumed by salary, 25130 remaining
-        #   allowance uses 500, so 24630 at 10.75% -> 2648
-        # Higher band: 74870 total, 0 consumed by salary, 74870 remaining
-        #   min(199500-24630, 74870) = 74870 at 35.75% -> 26766
-        # Additional: 199500-24630-74870 = 100000 at 39.35% -> 39350
-        # Total: 2648 + 26766 + 39350 = 68764
+        # Dividends 200000, allowance 500, remaining 199500
+        # Basic band (taxable): 37700 total, 12570 consumed by salary,
+        #   25130 remaining; allowance uses 500 -> 24630 at 10.75% = 2648
+        # Higher band (taxable 37700-125140): width 87440 at 35.75% = 31260
+        # Additional: 199500-24630-87440 = 87430 at 39.35% = 34404
+        # Total: 2648 + 31260 + 34404 = 68312
         res = calc_dividend_tax(200000, 12570)
-        self.assertEqual(res.total_tax, 68764)
-        self.assertEqual(res.additional_band, 100000)
+        self.assertEqual(res.total_tax, 68312)
+        self.assertEqual(res.higher_band, 87440)
+        self.assertEqual(res.additional_band, 87430)
 
     def test_dividends_within_allowance_no_salary(self):
         # Salary 0, dividends 500
@@ -64,19 +65,39 @@ class TestDividendTax(unittest.TestCase):
         self.assertEqual(res.total_tax, 0)
 
     def test_dividends_fully_in_basic_no_salary(self):
-        # Salary 0, dividends 38000
-        # PA = 12570 (total_income = 38000, no taper)
-        # taxable_salary = 0
-        # allowance = 500
-        # Basic band = 37700 - 0 = 37700 total, 500 allowance, 37200 taxable
-        # remaining = 38000 - 500 = 37500
-        # div_basic = min(37500, 37200) = 37200 at 10.75%
-        # remaining = 37500 - 37200 = 300
-        # higher = 300 at 35.75%
-        # total = 37200*0.1075 + 300*0.3575 = 3999 + 107.25 = 4106.25 -> 4106
-        # round(3999.0)=3999, round(107.25)=107, total=4106
+        # Salary 0, dividends 38000. Unused PA (£12,570) offsets dividends
+        # first (employment -> dividends ordering), then the £500 allowance:
+        # taxable dividends = 38000-12570-500 = 24930, all at basic 10.75%
+        # = 2680.275 -> 2680.
         res = calc_dividend_tax(38000, 0)
-        self.assertEqual(res.total_tax, 4106)
+        self.assertEqual(res.total_tax, 2680)
+        self.assertEqual(res.basic_band, 24930)
+        self.assertEqual(res.higher_band, 0)
+
+    def test_unused_personal_allowance_covers_dividends(self):
+        # No salary: £10,000 dividends fall entirely within the PA.
+        res = calc_dividend_tax(10000, 0)
+        self.assertEqual(res.total_tax, 0)
+        self.assertEqual(res.taxable_dividends, 0)
+
+    def test_dividends_120k_with_pa_salary(self):
+        # Salary £12,570 + dividends £120,000: ANI £132,570 tapers PA to 0,
+        # so salary occupies the first £12,570 of the basic band. Basic
+        # 24630@10.75%=2648; higher 87440@35.75%=31260; additional 7430
+        # (taxable total £132,570 over £125,140) @39.35%=2924; total 36832.
+        res = calc_dividend_tax(120000, 12570)
+        self.assertEqual(res.total_tax, 36832)
+        self.assertEqual(res.basic_band, 24630)
+        self.assertEqual(res.additional_band, 7430)
+        self.assertEqual(res.higher_band, 87440)
+
+    def test_allowance_in_higher_band_consumes_higher_space(self):
+        # Salary £45,000 + dividends £85,000, PA tapered to 0. Basic band
+        # fully consumed by salary; the £500 allowance sits in the higher
+        # band and consumes higher-band space: higher = 87440-7300-500.
+        res = calc_dividend_tax(85000, 45000)
+        self.assertEqual(res.higher_band, 79640)
+        self.assertEqual(res.additional_band, 4860)
 
     # ── existing_income tests ──────────────────────────────────────────
 

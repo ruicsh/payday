@@ -1,9 +1,11 @@
 import unittest
-from payday.calculators.paye import PAYECalculator
+
+from payday.calculators.pay_as_you_earn import PAYECalculator
+from payday.models import SalaryBreakdown, StepLine
 
 
 class TestPAYECalculator(unittest.TestCase):
-    def _find_step(self, breakdown, label):
+    def _find_step(self, breakdown: SalaryBreakdown, label: str) -> StepLine:
         """Helper to find a step by its label."""
         for step in breakdown.steps:
             if step.label == label:
@@ -17,12 +19,8 @@ class TestPAYECalculator(unittest.TestCase):
         self.assertEqual(breakdown.mode, "PAYE")
 
         # Verify step labels
-        self.assertEqual(
-            self._find_step(breakdown, "Annual Gross Salary").amount, 50000
-        )
-        self.assertEqual(
-            self._find_step(breakdown, "Personal Allowance").amount, -12570
-        )
+        self.assertEqual(self._find_step(breakdown, "Annual Gross Salary").amount, 50000)
+        self.assertEqual(self._find_step(breakdown, "Personal Allowance").amount, -12570)
         self.assertGreater(self._find_step(breakdown, "Taxable Income").amount, 0)
         self.assertLess(self._find_step(breakdown, "Income Tax").amount, 0)
         self.assertLess(self._find_step(breakdown, "National Insurance").amount, 0)
@@ -42,9 +40,7 @@ class TestPAYECalculator(unittest.TestCase):
         # (G=2,202 for 125,140), so PA is 1101, not 0.
         breakdown = PAYECalculator.calculate(125140)
 
-        self.assertEqual(
-            self._find_step(breakdown, "Personal Allowance (tapered)").amount, -1101
-        )
+        self.assertEqual(self._find_step(breakdown, "Personal Allowance (tapered)").amount, -1101)
         # Taxable = salary − remaining PA (RAS keeps full salary taxable)
         self.assertEqual(self._find_step(breakdown, "Taxable Income").amount, 124039)
 
@@ -95,13 +91,9 @@ class TestPAYECalculator(unittest.TestCase):
         """Verify exact take-home for £50k salary with £5k sacrifice."""
         breakdown = PAYECalculator.calculate(50000, salary_sacrifice=5000)
 
-        self.assertEqual(
-            self._find_step(breakdown, "Annual Gross Salary").amount, 50000
-        )
+        self.assertEqual(self._find_step(breakdown, "Annual Gross Salary").amount, 50000)
         self.assertEqual(self._find_step(breakdown, "Salary Sacrifice").amount, -5000)
-        self.assertEqual(
-            self._find_step(breakdown, "Adjusted Gross Salary").amount, 45000
-        )
+        self.assertEqual(self._find_step(breakdown, "Adjusted Gross Salary").amount, 45000)
 
     def test_salary_sacrifice_skips_auto_enrolment(self):
         """With sacrifice, auto-enrolment pension is skipped entirely."""
@@ -120,8 +112,8 @@ class TestPAYECalculator(unittest.TestCase):
         assert scot.income_tax is not None
         assert ruk.income_tax is not None
         # 50k: G=2,188 auto-enrolment. RAS extends the basic band (rUK still
-        # within basic → 7486 unchanged; Scotland intermediate extends → 8523)
-        self.assertEqual(scot.income_tax.total_tax, 8523)
+        # within basic → 7486 unchanged; Scotland basic limit extends → 8501)
+        self.assertEqual(scot.income_tax.total_tax, 8501)
         self.assertEqual(ruk.income_tax.total_tax, 7486)
         self.assertEqual(scot.income_tax.region, "scotland")
         self.assertEqual(ruk.income_tax.region, "rest_of_uk")
@@ -183,12 +175,8 @@ class TestPAYECalculator(unittest.TestCase):
 
     def test_pension_method_sacrifice_ignores_method(self):
         # With sacrifice workplace pension is disabled regardless of method
-        net = PAYECalculator.calculate(
-            50000, salary_sacrifice=5000, pension_method="net_pay"
-        )
-        ras = PAYECalculator.calculate(
-            50000, salary_sacrifice=5000, pension_method="relief_at_source"
-        )
+        net = PAYECalculator.calculate(50000, salary_sacrifice=5000, pension_method="net_pay")
+        ras = PAYECalculator.calculate(50000, salary_sacrifice=5000, pension_method="relief_at_source")
         assert net.pension is not None
         assert ras.pension is not None
         self.assertEqual(net.pension.employee_contribution, 0)
@@ -207,6 +195,12 @@ class TestPAYECalculator(unittest.TestCase):
             b_ras.annual_allowance.threshold_income,
             b_net.annual_allowance.threshold_income,
         )
+
+    def test_ras_ani_no_double_rounding(self):
+        # Gross pension £2,187: net £1,750 grossed back up must not drift
+        # ANI to £62,799 (HICBC 13%); exact ANI is £62,800 (14%).
+        b = PAYECalculator.calculate(49980, other_income=15007, has_child_benefit=True)
+        self.assertEqual(b.inputs["hicbc_rate"], 0.14)
 
 
 if __name__ == "__main__":

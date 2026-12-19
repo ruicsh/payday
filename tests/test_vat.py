@@ -18,61 +18,24 @@ import os
 import tempfile
 import unittest
 from io import StringIO
-from unittest.mock import patch
+from typing import Any
+from unittest.mock import MagicMock, patch
+
+from helpers import FindMixin
 
 from payday.calculators.outside_ir35 import OutsideIR35Calculator
 from payday.config import load_config
 from payday.constants import VAT_FLAT_RATE_DEFAULT
-from payday.models import StepLine
+from payday.models import SalaryBreakdown, StepLine
 
 
-class _FindMixin:
-    def _find(self, bd, label: str) -> StepLine:
-        for s in bd.steps:
-            if s.label == label:
-                return s
-        raise AssertionError(f"Step '{label}' not found")
-
-    def _find_vat_surplus(self, bd) -> StepLine | None:
+class TestVATCalculator(FindMixin, unittest.TestCase):
+    def _find_vat_surplus(self, bd: SalaryBreakdown) -> StepLine | None:
         for s in bd.steps:
             if s.label.startswith("Flat Rate VAT Surplus"):
                 return s
         return None
 
-    def _assert_waterfall_reconciles(self, bd) -> None:
-        skip_labels = {"20-Day Take-Home", "Year Taxable Income"}
-        running = 0
-        for step in bd.steps:
-            if step.label in skip_labels:
-                continue
-            if step.label == "Take-Home":
-                salary = bd.inputs.get("salary", 0)
-                net_divs = bd.inputs.get("net_dividends", 0)
-                it = bd.income_tax.total_tax if bd.income_tax else 0
-                ee = bd.employee_ni.total_ni if bd.employee_ni else 0
-                sl = bd.student_loan.repayment if bd.student_loan else 0
-                pgl = bd.postgraduate_loan.repayment if bd.postgraduate_loan else 0
-                expected = salary - it - ee + net_divs - sl - pgl
-                if step.amount != expected:
-                    raise AssertionError(
-                        f"Take-Home {step.amount} != expected {expected}"
-                    )
-                if step.amount != bd.annual_take_home:
-                    raise AssertionError(
-                        f"Take-Home {step.amount} != annual_take_home {bd.annual_take_home}"
-                    )
-                continue
-            if step.is_subtotal:
-                if step.amount != running:
-                    raise AssertionError(
-                        f"Subtotal '{step.label}' {step.amount} != running sum {running}"
-                    )
-                running = step.amount
-            else:
-                running += step.amount
-
-
-class TestVATCalculator(_FindMixin, unittest.TestCase):
     def test_default_no_vat(self):
         bd = OutsideIR35Calculator.calculate(500, 240)
         self.assertIsNone(self._find_vat_surplus(bd))
@@ -94,9 +57,7 @@ class TestVATCalculator(_FindMixin, unittest.TestCase):
 
     def test_standard_scheme_cash_neutral(self):
         bd_none = OutsideIR35Calculator.calculate(500, 240)
-        bd_std = OutsideIR35Calculator.calculate(
-            500, 240, vat_registered=True, vat_scheme="standard"
-        )
+        bd_std = OutsideIR35Calculator.calculate(500, 240, vat_registered=True, vat_scheme="standard")
         self.assertIsNone(self._find_vat_surplus(bd_std))
         self.assertEqual(bd_std.annual_take_home, bd_none.annual_take_home)
         self.assertEqual(
@@ -110,9 +71,7 @@ class TestVATCalculator(_FindMixin, unittest.TestCase):
 
     def test_flat_rate_default_16_5_surplus(self):
         # revenue 500*240=120000, VAT 24000, payment 144000*0.165=23760, surplus 240
-        bd = OutsideIR35Calculator.calculate(
-            500, 240, vat_registered=True, vat_scheme="flat_rate", vat_flat_rate=0.165
-        )
+        bd = OutsideIR35Calculator.calculate(500, 240, vat_registered=True, vat_scheme="flat_rate", vat_flat_rate=0.165)
         vat_line = self._find_vat_surplus(bd)
         assert vat_line is not None
         self.assertEqual(vat_line.amount, 240)
@@ -137,18 +96,14 @@ class TestVATCalculator(_FindMixin, unittest.TestCase):
             500, 240, vat_registered=True, vat_scheme="flat_rate", vat_flat_rate=None
         )
         self.assertEqual(bd_explicit.annual_take_home, bd_default.annual_take_home)
-        self.assertEqual(
-            bd_explicit.inputs["vat_profit"], bd_default.inputs["vat_profit"]
-        )
+        self.assertEqual(bd_explicit.inputs["vat_profit"], bd_default.inputs["vat_profit"])
 
     def test_flat_rate_constant_is_165(self):
         self.assertEqual(VAT_FLAT_RATE_DEFAULT, 0.165)
 
     def test_flat_rate_custom_sector_rate(self):
         # 14.5% sector rate: surplus = 120000*0.20 - 144000*0.145 = 24000-20880=3120
-        bd = OutsideIR35Calculator.calculate(
-            500, 240, vat_registered=True, vat_scheme="flat_rate", vat_flat_rate=0.145
-        )
+        bd = OutsideIR35Calculator.calculate(500, 240, vat_registered=True, vat_scheme="flat_rate", vat_flat_rate=0.145)
         vat_line = self._find_vat_surplus(bd)
         assert vat_line is not None
         self.assertEqual(vat_line.amount, 3120)
@@ -160,9 +115,7 @@ class TestVATCalculator(_FindMixin, unittest.TestCase):
         # Our model uses net revenue; test with net 70000, flat 0.06
         # surplus = 70000*0.20 - 84000*0.06 = 14000-5040=8960
         # Use day_rate 700, effective_days 100 => revenue 70000
-        bd = OutsideIR35Calculator.calculate(
-            700, 100, vat_registered=True, vat_scheme="flat_rate", vat_flat_rate=0.06
-        )
+        bd = OutsideIR35Calculator.calculate(700, 100, vat_registered=True, vat_scheme="flat_rate", vat_flat_rate=0.06)
         self.assertEqual(bd.inputs["vat_profit"], 8960)
 
     def test_flat_rate_profit_is_taxable_before_ct(self):
@@ -173,9 +126,7 @@ class TestVATCalculator(_FindMixin, unittest.TestCase):
         # CT should be higher when surplus exists (profit higher)
         assert bd_none.corporation_tax is not None
         assert bd_flat.corporation_tax is not None
-        self.assertGreater(
-            bd_flat.corporation_tax.total_ct, bd_none.corporation_tax.total_ct
-        )
+        self.assertGreater(bd_flat.corporation_tax.total_ct, bd_none.corporation_tax.total_ct)
         # Distributable profit also higher
         self.assertGreater(
             self._find(bd_flat, "Distributable Profit").amount,
@@ -212,7 +163,8 @@ class TestVATCalculator(_FindMixin, unittest.TestCase):
             director_salary=9100,
         )
         self.assertIsNotNone(self._find_vat_surplus(bd))
-        # EA fully offsets ER NI at 9100 salary; VAT adds 3744 surplus (144k*0.20 - 172800*0.145 = 28800-25056=3744? Wait revenue 144k for 600*240)
+        # EA fully offsets ER NI at 9100 salary; VAT adds 3744 surplus
+        # (144k*0.20 - 172800*0.145 = 28800-25056=3744? Wait revenue 144k for 600*240)
         # Just check waterfall reconciles and profit includes VAT
         self._assert_waterfall_reconciles(bd)
         self.assertGreater(bd.annual_take_home, 0)
@@ -234,23 +186,17 @@ class TestVATCalculator(_FindMixin, unittest.TestCase):
         self.assertEqual(bd_partial.inputs["vat_profit"], round(500 * 145 * 0.002))
 
 
-class TestVATWaterfallReconciliation(_FindMixin, unittest.TestCase):
+class TestVATWaterfallReconciliation(FindMixin, unittest.TestCase):
     def test_flat_default_reconciles(self):
-        bd = OutsideIR35Calculator.calculate(
-            500, 240, vat_registered=True, vat_scheme="flat_rate", vat_flat_rate=0.165
-        )
+        bd = OutsideIR35Calculator.calculate(500, 240, vat_registered=True, vat_scheme="flat_rate", vat_flat_rate=0.165)
         self._assert_waterfall_reconciles(bd)
 
     def test_flat_custom_reconciles(self):
-        bd = OutsideIR35Calculator.calculate(
-            500, 240, vat_registered=True, vat_scheme="flat_rate", vat_flat_rate=0.145
-        )
+        bd = OutsideIR35Calculator.calculate(500, 240, vat_registered=True, vat_scheme="flat_rate", vat_flat_rate=0.145)
         self._assert_waterfall_reconciles(bd)
 
     def test_standard_reconciles(self):
-        bd = OutsideIR35Calculator.calculate(
-            500, 240, vat_registered=True, vat_scheme="standard"
-        )
+        bd = OutsideIR35Calculator.calculate(500, 240, vat_registered=True, vat_scheme="standard")
         self._assert_waterfall_reconciles(bd)
 
     def test_vat_with_all_features_reconciles(self):
@@ -271,11 +217,10 @@ class TestVATWaterfallReconciliation(_FindMixin, unittest.TestCase):
 
 
 class TestVATConfig(unittest.TestCase):
-    def _write(self, data):
-        f = tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False)
-        json.dump(data, f)
-        f.close()
-        return f.name
+    def _write(self, data: dict[str, Any]) -> str:
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
+            json.dump(data, f)
+            return f.name
 
     def test_vat_registered_accepted(self):
         for val in (True, False, None):
@@ -346,38 +291,38 @@ class TestVATConfig(unittest.TestCase):
 
 class TestVATCLI(unittest.TestCase):
     def test_prompt_vat_registered_config_true(self):
-        from payday.cli import prompt_vat_registered
+        from payday.prompts import prompt_vat_registered
 
         with patch("sys.stdout", new_callable=StringIO):
             self.assertTrue(prompt_vat_registered({"vat_registered": True}))
 
     def test_prompt_vat_registered_config_false(self):
-        from payday.cli import prompt_vat_registered
+        from payday.prompts import prompt_vat_registered
 
         with patch("sys.stdout", new_callable=StringIO):
             self.assertFalse(prompt_vat_registered({"vat_registered": False}))
 
     def test_prompt_vat_registered_config_absent_defaults_false(self):
-        from payday.cli import prompt_vat_registered
+        from payday.prompts import prompt_vat_registered
 
         with patch("sys.stdout", new_callable=StringIO):
             # Config-file mode but vat_registered absent -> default not registered, no prompt
             self.assertFalse(prompt_vat_registered({"mode": "outside_ir35"}))
 
     def test_prompt_vat_registered_interactive_yes(self):
-        from payday.cli import prompt_vat_registered
+        from payday.prompts import prompt_vat_registered
 
         with patch("builtins.input", return_value="y"):
             self.assertTrue(prompt_vat_registered())
 
     def test_prompt_vat_registered_interactive_no(self):
-        from payday.cli import prompt_vat_registered
+        from payday.prompts import prompt_vat_registered
 
         with patch("builtins.input", return_value="n"):
             self.assertFalse(prompt_vat_registered())
 
     def test_prompt_vat_scheme_config_flat_rate(self):
-        from payday.cli import prompt_vat_scheme
+        from payday.prompts import prompt_vat_scheme
 
         with patch("sys.stdout", new_callable=StringIO):
             self.assertEqual(
@@ -386,7 +331,7 @@ class TestVATCLI(unittest.TestCase):
             )
 
     def test_prompt_vat_scheme_config_standard(self):
-        from payday.cli import prompt_vat_scheme
+        from payday.prompts import prompt_vat_scheme
 
         with patch("sys.stdout", new_callable=StringIO):
             self.assertEqual(
@@ -395,15 +340,13 @@ class TestVATCLI(unittest.TestCase):
             )
 
     def test_prompt_vat_scheme_not_registered_returns_none(self):
-        from payday.cli import prompt_vat_scheme
+        from payday.prompts import prompt_vat_scheme
 
         self.assertEqual(prompt_vat_scheme(vat_registered=False), "none")
-        self.assertEqual(
-            prompt_vat_scheme({"vat_registered": False}, vat_registered=False), "none"
-        )
+        self.assertEqual(prompt_vat_scheme({"vat_registered": False}, vat_registered=False), "none")
 
     def test_prompt_vat_scheme_config_absent_defaults_standard(self):
-        from payday.cli import prompt_vat_scheme
+        from payday.prompts import prompt_vat_scheme
 
         # Config-file mode with vat_registered but no scheme -> default standard, no prompt
         with patch("sys.stdout", new_callable=StringIO):
@@ -413,19 +356,19 @@ class TestVATCLI(unittest.TestCase):
             )
 
     def test_prompt_vat_scheme_interactive_flat_rate(self):
-        from payday.cli import prompt_vat_scheme
+        from payday.prompts import prompt_vat_scheme
 
         with patch("builtins.input", return_value="flat_rate"):
             self.assertEqual(prompt_vat_scheme(vat_registered=True), "flat_rate")
 
     def test_prompt_vat_scheme_interactive_standard(self):
-        from payday.cli import prompt_vat_scheme
+        from payday.prompts import prompt_vat_scheme
 
         with patch("builtins.input", return_value=""):
             self.assertEqual(prompt_vat_scheme(vat_registered=True), "standard")
 
     def test_prompt_vat_flat_rate_config_true(self):
-        from payday.cli import prompt_vat_flat_rate
+        from payday.prompts import prompt_vat_flat_rate
 
         with patch("sys.stdout", new_callable=StringIO):
             self.assertEqual(
@@ -434,7 +377,7 @@ class TestVATCLI(unittest.TestCase):
             )
 
     def test_prompt_vat_flat_rate_config_float(self):
-        from payday.cli import prompt_vat_flat_rate
+        from payday.prompts import prompt_vat_flat_rate
 
         with patch("sys.stdout", new_callable=StringIO):
             val = prompt_vat_flat_rate({"vat_flat_rate": 0.145}, vat_scheme="flat_rate")
@@ -442,13 +385,13 @@ class TestVATCLI(unittest.TestCase):
             self.assertAlmostEqual(val, 0.145)
 
     def test_prompt_vat_flat_rate_not_flat_rate_returns_none(self):
-        from payday.cli import prompt_vat_flat_rate
+        from payday.prompts import prompt_vat_flat_rate
 
         self.assertIsNone(prompt_vat_flat_rate(vat_scheme="standard"))
         self.assertIsNone(prompt_vat_flat_rate(vat_scheme="none"))
 
     def test_prompt_vat_flat_rate_config_absent_defaults(self):
-        from payday.cli import prompt_vat_flat_rate
+        from payday.prompts import prompt_vat_flat_rate
 
         # Config-file mode flat_rate but no explicit rate -> default 16.5% without prompt
         self.assertEqual(
@@ -460,7 +403,7 @@ class TestVATCLI(unittest.TestCase):
         )
 
     def test_prompt_vat_flat_rate_interactive_percent(self):
-        from payday.cli import prompt_vat_flat_rate
+        from payday.prompts import prompt_vat_flat_rate
 
         with patch("builtins.input", return_value="14.5"):
             val = prompt_vat_flat_rate(vat_scheme="flat_rate")
@@ -479,11 +422,11 @@ class TestVATCLI(unittest.TestCase):
             assert val is not None
             self.assertAlmostEqual(val, 0.165)
 
-    @patch("payday.cli.OutsideIR35Calculator.calculate")
+    @patch("payday.command_line_interface.OutsideIR35Calculator.calculate")
     @patch("builtins.input", side_effect=["n"])
     @patch("sys.stdout", new_callable=StringIO)
-    def test_cli_wiring_full_config_with_vat(self, mock_stdout, mock_input, mock_calc):
-        from payday.cli import run_once
+    def test_cli_wiring_full_config_with_vat(self, mock_stdout: StringIO, mock_input: MagicMock, mock_calc: MagicMock):
+        from payday.command_line_interface import run_once
         from payday.models import SalaryBreakdown
 
         mock_calc.return_value = SalaryBreakdown(
@@ -518,7 +461,7 @@ class TestVATCLI(unittest.TestCase):
         self.assertEqual(kwargs["vat_scheme"], "flat_rate")
         self.assertAlmostEqual(kwargs["vat_flat_rate"], 0.145)
 
-    @patch("payday.cli.OutsideIR35Calculator.calculate")
+    @patch("payday.command_line_interface.OutsideIR35Calculator.calculate")
     @patch(
         "builtins.input",
         side_effect=[
@@ -544,8 +487,8 @@ class TestVATCLI(unittest.TestCase):
         ],
     )
     @patch("sys.stdout", new_callable=StringIO)
-    def test_cli_wiring_interactive_with_vat(self, mock_stdout, mock_input, mock_calc):
-        from payday.cli import run_once
+    def test_cli_wiring_interactive_with_vat(self, mock_stdout: StringIO, mock_input: MagicMock, mock_calc: MagicMock):
+        from payday.command_line_interface import run_once
         from payday.models import SalaryBreakdown
 
         mock_calc.return_value = SalaryBreakdown(

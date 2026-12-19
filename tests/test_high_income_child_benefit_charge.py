@@ -3,43 +3,49 @@ import os
 import tempfile
 import unittest
 from io import StringIO
-from unittest.mock import patch
+from typing import Any
+from unittest.mock import MagicMock, patch
 
 from payday.calculators.inside_ir35 import InsideIR35Calculator
 from payday.calculators.outside_ir35 import OutsideIR35Calculator
-from payday.calculators.paye import PAYECalculator
+from payday.calculators.pay_as_you_earn import PAYECalculator
 from payday.calculators.sole_trader import SoleTraderCalculator
-from payday.config import load_config
+from payday.config import ConfigDict, load_config
 from payday.constants import (
     CHILD_BENEFIT_ADDITIONAL_CHILD_WEEKLY,
     CHILD_BENEFIT_FIRST_CHILD_WEEKLY,
     HICBC_LOWER_THRESHOLD,
 )
-from payday.hicbc import (
+from payday.high_income_child_benefit_charge import (
     calc_hicbc,
     child_benefit_annual,
     hicbc_charge_rate,
     hicbc_effective_marginal_rate,
     recommended_ani_cap,
 )
+from payday.models import SalaryBreakdown
 
 
 class TestChildBenefitAnnual(unittest.TestCase):
+    def test_official_2026_27_weekly_rates(self):
+        # gov.uk Child Benefit rates (2026/27): £27.05 / £17.90 per week.
+        self.assertEqual(CHILD_BENEFIT_FIRST_CHILD_WEEKLY, 27.05)
+        self.assertEqual(CHILD_BENEFIT_ADDITIONAL_CHILD_WEEKLY, 17.90)
+        self.assertEqual(child_benefit_annual(1), 1406)
+        self.assertEqual(child_benefit_annual(2), 2337)
+        self.assertEqual(child_benefit_annual(3), 3268)
+
     def test_one_child(self):
         expected = int(CHILD_BENEFIT_FIRST_CHILD_WEEKLY * 52)
         self.assertEqual(child_benefit_annual(1), expected)
         self.assertEqual(child_benefit_annual(), expected)  # default 1
 
     def test_two_children(self):
-        weekly = (
-            CHILD_BENEFIT_FIRST_CHILD_WEEKLY + CHILD_BENEFIT_ADDITIONAL_CHILD_WEEKLY
-        )
+        weekly = CHILD_BENEFIT_FIRST_CHILD_WEEKLY + CHILD_BENEFIT_ADDITIONAL_CHILD_WEEKLY
         self.assertEqual(child_benefit_annual(2), int(weekly * 52))
 
     def test_three_children(self):
-        weekly = (
-            CHILD_BENEFIT_FIRST_CHILD_WEEKLY + 2 * CHILD_BENEFIT_ADDITIONAL_CHILD_WEEKLY
-        )
+        weekly = CHILD_BENEFIT_FIRST_CHILD_WEEKLY + 2 * CHILD_BENEFIT_ADDITIONAL_CHILD_WEEKLY
         self.assertEqual(child_benefit_annual(3), int(weekly * 52))
 
     def test_zero_children(self):
@@ -148,7 +154,7 @@ class TestRecommendedANICap(unittest.TestCase):
 
 
 class TestPAYEHICBC(unittest.TestCase):
-    def _has_child_benefit_line(self, breakdown):
+    def _has_child_benefit_line(self, breakdown: SalaryBreakdown) -> bool:
         return any("Child Benefit (HICBC" in s.label for s in breakdown.steps)
 
     def test_no_flag_no_hicbc(self):
@@ -179,9 +185,7 @@ class TestPAYEHICBC(unittest.TestCase):
 
     def test_sacrifice_to_60k_clears_hicbc(self):
         b_before = PAYECalculator.calculate(75_000, has_child_benefit=True)
-        b_after = PAYECalculator.calculate(
-            75_000, salary_sacrifice=15_000, has_child_benefit=True
-        )
+        b_after = PAYECalculator.calculate(75_000, salary_sacrifice=15_000, has_child_benefit=True)
         assert b_before.hicbc is not None
         assert b_after.hicbc is not None
         assert b_before.income_tax is not None
@@ -199,9 +203,7 @@ class TestPAYEHICBC(unittest.TestCase):
     def test_60k_other_income_pushes_into_hicbc(self):
         # Salary 55k + 10k other = 65k gross; ANI 62,798 after RAS pension
         # (G=2,202) → floor((62798-60000)/200)=13 → 13% charge
-        b = PAYECalculator.calculate(
-            55_000, other_income=10_000, has_child_benefit=True
-        )
+        b = PAYECalculator.calculate(55_000, other_income=10_000, has_child_benefit=True)
         assert b.hicbc is not None
         self.assertEqual(b.hicbc.ani, 62_798)
         self.assertEqual(b.hicbc.charge_rate, 0.13)
@@ -237,7 +239,7 @@ class TestPAYEHICBC(unittest.TestCase):
 
 
 class TestInsideIR35HICBC(unittest.TestCase):
-    def _has_hicbc_line(self, b):
+    def _has_hicbc_line(self, b: SalaryBreakdown) -> bool:
         return any("Child Benefit (HICBC" in s.label for s in b.steps)
 
     def test_no_flag_no_hicbc(self):
@@ -255,9 +257,7 @@ class TestInsideIR35HICBC(unittest.TestCase):
         # Without existing, ANI from gross alone is around £60.8k (small
         # charge); with existing £30k it pushes ANI to ~£90.8k → 100% charge.
         b_without = InsideIR35Calculator.calculate(300, 240, 25, has_child_benefit=True)
-        b_with = InsideIR35Calculator.calculate(
-            300, 240, 25, existing_income=30_000, has_child_benefit=True
-        )
+        b_with = InsideIR35Calculator.calculate(300, 240, 25, existing_income=30_000, has_child_benefit=True)
         assert b_without.hicbc is not None
         assert b_with.hicbc is not None
         self.assertEqual(b_with.hicbc.charge_rate, 1.0)
@@ -319,7 +319,7 @@ class TestOptimalSacrificeWithHICBC(unittest.TestCase):
 
 
 class TestConfigHasChildBenefit(unittest.TestCase):
-    def _load(self, data):
+    def _load(self, data: dict[str, Any]) -> ConfigDict | None:
         with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
             json.dump(data, f)
             path = f.name
@@ -370,7 +370,7 @@ class TestConfigHasChildBenefit(unittest.TestCase):
 
 
 class TestConfigNumChildren(unittest.TestCase):
-    def _load(self, data):
+    def _load(self, data: dict[str, Any]) -> ConfigDict | None:
         with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
             json.dump(data, f)
             path = f.name
@@ -425,100 +425,96 @@ class TestConfigNumChildren(unittest.TestCase):
 
 class TestCLIHICBC(unittest.TestCase):
     def test_prompt_has_child_benefit_config_true(self):
-        from payday.cli import prompt_has_child_benefit
+        from payday.prompts import prompt_has_child_benefit
 
         with patch("sys.stdout", new_callable=StringIO):
             self.assertTrue(prompt_has_child_benefit({"has_child_benefit": True}))
 
     def test_prompt_has_child_benefit_config_false(self):
-        from payday.cli import prompt_has_child_benefit
+        from payday.prompts import prompt_has_child_benefit
 
         with patch("sys.stdout", new_callable=StringIO):
             self.assertFalse(prompt_has_child_benefit({"has_child_benefit": False}))
 
     def test_prompt_has_child_benefit_config_absent_defaults_false(self):
-        from payday.cli import prompt_has_child_benefit
+        from payday.prompts import prompt_has_child_benefit
 
         # Config present but flag absent → default False, no prompt
-        with patch("sys.stdout", new_callable=StringIO):
-            with patch("builtins.input") as mock_input:
-                result = prompt_has_child_benefit({"mode": "paye"})
-                mock_input.assert_not_called()
-                self.assertFalse(result)
+        with (
+            patch("sys.stdout", new_callable=StringIO),
+            patch("builtins.input") as mock_input,
+        ):
+            result = prompt_has_child_benefit({"mode": "paye"})
+            mock_input.assert_not_called()
+            self.assertFalse(result)
 
     @patch("builtins.input", return_value="y")
-    def test_prompt_has_child_benefit_interactive_yes(self, _mock):
-        from payday.cli import prompt_has_child_benefit
+    def test_prompt_has_child_benefit_interactive_yes(self, _mock: MagicMock):
+        from payday.prompts import prompt_has_child_benefit
 
         self.assertTrue(prompt_has_child_benefit(None))
 
     @patch("builtins.input", return_value="n")
-    def test_prompt_has_child_benefit_interactive_no(self, _mock):
-        from payday.cli import prompt_has_child_benefit
+    def test_prompt_has_child_benefit_interactive_no(self, _mock: MagicMock):
+        from payday.prompts import prompt_has_child_benefit
 
         self.assertFalse(prompt_has_child_benefit(None))
 
     @patch("builtins.input", return_value="")
-    def test_prompt_has_child_benefit_interactive_default_no(self, _mock):
-        from payday.cli import prompt_has_child_benefit
+    def test_prompt_has_child_benefit_interactive_default_no(self, _mock: MagicMock):
+        from payday.prompts import prompt_has_child_benefit
 
         self.assertFalse(prompt_has_child_benefit(None))
 
     def test_prompt_num_children_config(self):
-        from payday.cli import prompt_num_children
+        from payday.prompts import prompt_num_children
 
         with patch("sys.stdout", new_callable=StringIO):
-            self.assertEqual(
-                prompt_num_children({"num_children": 3}, has_child_benefit=True), 3
-            )
-            self.assertEqual(
-                prompt_num_children({"num_children": True}, has_child_benefit=True), 1
-            )
+            self.assertEqual(prompt_num_children({"num_children": 3}, has_child_benefit=True), 3)
+            self.assertEqual(prompt_num_children({"num_children": True}, has_child_benefit=True), 1)
             # absent → default 1
             self.assertEqual(prompt_num_children({}, has_child_benefit=True), 1)
             # no child benefit → ignored, always 1
-            self.assertEqual(
-                prompt_num_children({"num_children": 3}, has_child_benefit=False), 1
-            )
+            self.assertEqual(prompt_num_children({"num_children": 3}, has_child_benefit=False), 1)
 
     def test_prompt_salary_sacrifice_uses_60k_when_child_benefit(self):
-        from payday.cli import prompt_salary_sacrifice
+        from payday.salary_sacrifice_prompts import prompt_salary_sacrifice
 
         # PAYE 75k, has_child_benefit True, auto with cap=True should prompt with default 60k
         # Mock input "" to accept default 60k
-        with patch("builtins.input", side_effect=[""]):
-            with patch("sys.stdout", new_callable=StringIO):
-                config = {
-                    "salary_sacrifice_enabled": True,
-                    "monthly_salary_sacrifice": "auto",
-                    "income_target": True,
-                    "has_child_benefit": True,
-                }
-                result = prompt_salary_sacrifice(
-                    75_000, mode="paye", has_child_benefit=True, config=config
-                )
-                self.assertEqual(result, 15_000)
-                self.assertEqual(result.frequency, "monthly")
+        with (
+            patch("builtins.input", side_effect=[""]),
+            patch("sys.stdout", new_callable=StringIO),
+        ):
+            config = {
+                "salary_sacrifice_enabled": True,
+                "monthly_salary_sacrifice": "auto",
+                "income_target": True,
+                "has_child_benefit": True,
+            }
+            result = prompt_salary_sacrifice(75_000, mode="paye", has_child_benefit=True, config=config)
+            self.assertEqual(result, 15_000)
+            self.assertEqual(result.frequency, "monthly")
 
     def test_prompt_salary_sacrifice_uses_100k_without_child_benefit(self):
-        from payday.cli import prompt_salary_sacrifice
+        from payday.salary_sacrifice_prompts import prompt_salary_sacrifice
 
-        with patch("builtins.input", side_effect=[""]):
-            with patch("sys.stdout", new_callable=StringIO):
-                config = {
-                    "salary_sacrifice_enabled": True,
-                    "monthly_salary_sacrifice": "auto",
-                    "income_target": True,
-                    "has_child_benefit": False,
-                }
-                result = prompt_salary_sacrifice(
-                    75_000, mode="paye", has_child_benefit=False, config=config
-                )
-                # 75k < 100k → no sacrifice
-                self.assertEqual(result, 0)
+        with (
+            patch("builtins.input", side_effect=[""]),
+            patch("sys.stdout", new_callable=StringIO),
+        ):
+            config = {
+                "salary_sacrifice_enabled": True,
+                "monthly_salary_sacrifice": "auto",
+                "income_target": True,
+                "has_child_benefit": False,
+            }
+            result = prompt_salary_sacrifice(75_000, mode="paye", has_child_benefit=False, config=config)
+            # 75k < 100k → no sacrifice
+            self.assertEqual(result, 0)
 
     def test_prompt_salary_sacrifice_explicit_income_target_honoured(self):
-        from payday.cli import prompt_salary_sacrifice
+        from payday.salary_sacrifice_prompts import prompt_salary_sacrifice
 
         with patch("sys.stdout", new_callable=StringIO):
             config = {
@@ -527,16 +523,14 @@ class TestCLIHICBC(unittest.TestCase):
                 "income_target": 70_000,
                 "has_child_benefit": True,
             }
-            result = prompt_salary_sacrifice(
-                75_000, mode="paye", has_child_benefit=True, config=config
-            )
+            result = prompt_salary_sacrifice(75_000, mode="paye", has_child_benefit=True, config=config)
             # Explicit 70k overrides recommended 60k → 5k sacrifice
             self.assertEqual(result, 5_000)
 
-    @patch("payday.cli.PAYECalculator.calculate")
+    @patch("payday.command_line_interface.PAYECalculator.calculate")
     @patch("sys.stdout", new_callable=StringIO)
-    def test_run_once_paye_with_child_benefit_auto(self, mock_stdout, mock_calc):
-        from payday.cli import run_once
+    def test_run_once_paye_with_child_benefit_auto(self, mock_stdout: StringIO, mock_calc: MagicMock):
+        from payday.command_line_interface import run_once
         from payday.models import SalaryBreakdown
 
         mock_calc.return_value = SalaryBreakdown(
@@ -557,10 +551,10 @@ class TestCLIHICBC(unittest.TestCase):
         self.assertEqual(kwargs.get("salary_sacrifice"), 15_000)
         self.assertTrue(kwargs.get("has_child_benefit"))
 
-    @patch("payday.cli.InsideIR35Calculator.calculate")
+    @patch("payday.command_line_interface.InsideIR35Calculator.calculate")
     @patch("sys.stdout", new_callable=StringIO)
-    def test_run_once_inside_with_child_benefit(self, mock_stdout, mock_calc):
-        from payday.cli import run_once
+    def test_run_once_inside_with_child_benefit(self, mock_stdout: StringIO, mock_calc: MagicMock):
+        from payday.command_line_interface import run_once
         from payday.models import SalaryBreakdown
 
         mock_calc.return_value = SalaryBreakdown(

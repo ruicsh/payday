@@ -1,4 +1,5 @@
 import unittest
+
 from payday.annual_allowance import (
     calc_adjusted_income,
     calc_annual_allowance,
@@ -9,9 +10,10 @@ from payday.annual_allowance import (
 )
 from payday.calculators.inside_ir35 import InsideIR35Calculator, paystream_max_pension
 from payday.calculators.outside_ir35 import OutsideIR35Calculator
-from payday.calculators.paye import PAYECalculator
+from payday.calculators.pay_as_you_earn import PAYECalculator
 from payday.calculators.sole_trader import SoleTraderCalculator
 from payday.constants import AA_TAPER_MIN, ANNUAL_ALLOWANCE
+from payday.models import SalaryBreakdown, StepLine
 
 
 class TestCalcAnnualAllowance(unittest.TestCase):
@@ -85,24 +87,12 @@ class TestCalcAnnualAllowance(unittest.TestCase):
         self.assertEqual(res.adjusted_income, 270_001)
 
     def test_doctest_examples(self):
-        self.assertEqual(
-            calc_annual_allowance(150_000, 150_000).annual_allowance, 60_000
-        )
-        self.assertEqual(
-            calc_annual_allowance(150_000, 300_000).annual_allowance, 60_000
-        )
-        self.assertEqual(
-            calc_annual_allowance(210_000, 260_000).annual_allowance, 60_000
-        )
-        self.assertEqual(
-            calc_annual_allowance(210_000, 270_000).annual_allowance, 55_000
-        )
-        self.assertEqual(
-            calc_annual_allowance(300_000, 360_000).annual_allowance, 10_000
-        )
-        self.assertEqual(
-            calc_annual_allowance(360_000, 400_000).annual_allowance, 10_000
-        )
+        self.assertEqual(calc_annual_allowance(150_000, 150_000).annual_allowance, 60_000)
+        self.assertEqual(calc_annual_allowance(150_000, 300_000).annual_allowance, 60_000)
+        self.assertEqual(calc_annual_allowance(210_000, 260_000).annual_allowance, 60_000)
+        self.assertEqual(calc_annual_allowance(210_000, 270_000).annual_allowance, 55_000)
+        self.assertEqual(calc_annual_allowance(300_000, 360_000).annual_allowance, 10_000)
+        self.assertEqual(calc_annual_allowance(360_000, 400_000).annual_allowance, 10_000)
 
 
 class TestCalcThresholdAndAdjusted(unittest.TestCase):
@@ -110,29 +100,21 @@ class TestCalcThresholdAndAdjusted(unittest.TestCase):
         self.assertEqual(calc_threshold_income(300_000), 300_000)
 
     def test_threshold_with_sacrifice(self):
-        self.assertEqual(
-            calc_threshold_income(300_000, salary_sacrifice=60_000), 360_000
-        )
+        self.assertEqual(calc_threshold_income(300_000, salary_sacrifice=60_000), 360_000)
 
     def test_threshold_with_relief(self):
         # 300k - 10k*1.25 = 287500
-        self.assertEqual(
-            calc_threshold_income(300_000, relief_at_source_pension=10_000), 287_500
-        )
+        self.assertEqual(calc_threshold_income(300_000, relief_at_source_pension=10_000), 287_500)
 
     def test_threshold_with_both(self):
         # 300k + 20k - 10k*1.25 = 307500
         self.assertEqual(
-            calc_threshold_income(
-                300_000, salary_sacrifice=20_000, relief_at_source_pension=10_000
-            ),
+            calc_threshold_income(300_000, salary_sacrifice=20_000, relief_at_source_pension=10_000),
             307_500,
         )
 
     def test_threshold_relief_zero(self):
-        self.assertEqual(
-            calc_threshold_income(100_000, relief_at_source_pension=0), 100_000
-        )
+        self.assertEqual(calc_threshold_income(100_000, relief_at_source_pension=0), 100_000)
 
     def test_adjusted_no_pension(self):
         self.assertEqual(calc_adjusted_income(300_000, 0), 300_000)
@@ -160,9 +142,7 @@ class TestFindMaxPension(unittest.TestCase):
             if max_p < ANNUAL_ALLOWANCE:
                 adjusted_next = thr + max_p + 1
                 aa_next = calc_annual_allowance(thr, adjusted_next).annual_allowance
-                self.assertGreater(
-                    max_p + 1, aa_next, f"thr {thr} max+1 {max_p + 1} <= aa {aa_next}"
-                )
+                self.assertGreater(max_p + 1, aa_next, f"thr {thr} max+1 {max_p + 1} <= aa {aa_next}")
 
     def test_specific_threshold_210k(self):
         max_p = find_max_pension_for_threshold(210_000)
@@ -186,49 +166,41 @@ class TestFindMaxPension(unittest.TestCase):
 
     def test_custom_adjusted(self):
         # Custom: adjusted = threshold + pension//2
-        def half_adjusted(p):
+        def half_adjusted(p: int) -> int:
             return 210_000 + p // 2
 
-        max_p = find_max_pension_for_threshold(
-            210_000, get_adjusted_for_pension=half_adjusted
-        )
+        max_p = find_max_pension_for_threshold(210_000, get_adjusted_for_pension=half_adjusted)
         # Should be larger than default since adjusted grows slower
         default_max = find_max_pension_for_threshold(210_000)
         self.assertGreaterEqual(max_p, default_max)
 
     def test_custom_adjusted_no_taper(self):
         # If adjusted never exceeds 260k, max is 60k
-        def capped_adjusted(p):
+        def capped_adjusted(p: int) -> int:
             return 200_000  # always below
 
-        max_p = find_max_pension_for_threshold(
-            300_000, get_adjusted_for_pension=capped_adjusted
-        )
+        max_p = find_max_pension_for_threshold(300_000, get_adjusted_for_pension=capped_adjusted)
         self.assertEqual(max_p, 60_000)
 
 
 class TestFindMaxPensionForFuncs(unittest.TestCase):
     def test_monotonic_simple(self):
         # Simple monotonic: thr constant 250k, adj=thr+p
-        def thr(p):
+        def thr(p: int) -> int:
             return 250_000
 
-        def adj(p):
+        def adj(p: int) -> int:
             return 250_000 + p
 
         max_p = find_max_pension_for_funcs(thr, adj, cap=60_000)
         # Brute force check
-        brute = max(
-            p
-            for p in range(60_001)
-            if p <= calc_annual_allowance(thr(p), adj(p)).annual_allowance
-        )
+        brute = max(p for p in range(60_001) if p <= calc_annual_allowance(thr(p), adj(p)).annual_allowance)
         self.assertEqual(max_p, brute)
         self.assertEqual(max_p, 43_333)
 
     def test_paystream_1500x240(self):
-        # Regression: PayStream at £1500×240 previously allowed 23282 > 21322 (illegal).
-        # Correct cap is ~22031 and must be ≤ AA.
+        # PayStream cap at £1500×240 with adjusted = threshold (sacrifice
+        # counted once, PTM057100).
         from payday.constants import PAYSTREAM_ADMIN_CHARGE_WEEKLY
 
         assignment = 1500 * 240
@@ -240,23 +212,17 @@ class TestFindMaxPensionForFuncs(unittest.TestCase):
         # Brute via paystream thr/adj functions
         from payday.calculators.inside_ir35 import InsideIR35Calculator
 
-        def thr(p):
+        def thr(p: int) -> int:
             sac_budget = assignment - p - annual_margin - admin
-            if sac_budget < 0:
-                sac_budget = 0
-            g = InsideIR35Calculator.solve_gross_salary(
-                sac_budget, include_er_pension=False
-            )
+            sac_budget = max(sac_budget, 0)
+            g = InsideIR35Calculator.solve_gross_salary(sac_budget, include_er_pension=False)
             return round(g + p)
 
-        def adj(p):
-            return thr(p) + p
+        def adj(p: int) -> int:
+            # Adjusted = threshold for salary sacrifice (counted once).
+            return thr(p)
 
-        brute = max(
-            p
-            for p in range(60_001)
-            if p <= calc_annual_allowance(thr(p), adj(p)).annual_allowance
-        )
+        brute = max(p for p in range(60_001) if p <= calc_annual_allowance(thr(p), adj(p)).annual_allowance)
         self.assertEqual(max_p, brute)
         # Must be tapered and under floor
         self.assertLess(max_p, 60_000)
@@ -266,15 +232,15 @@ class TestFindMaxPensionForFuncs(unittest.TestCase):
 
     def test_outside_1500x240_brute_match(self):
         # Outside at £1500×240 was under-capped 46355 vs true 47871 (single recursion).
+        from payday.constants import PERSONAL_ALLOWANCE
         from payday.corporation_tax import calc_corporation_tax
         from payday.national_insurance import calc_employer_ni
-        from payday.constants import PERSONAL_ALLOWANCE
 
         salary = PERSONAL_ALLOWANCE
         er_ni = calc_employer_ni(salary).total_er_ni
         revenue = 1500 * 240
 
-        def thr(p):
+        def thr(p: int) -> int:
             prof = revenue - salary - er_ni - p
             if prof <= 0:
                 divs = 0
@@ -283,23 +249,19 @@ class TestFindMaxPensionForFuncs(unittest.TestCase):
                 divs = prof - ct
             return round(salary + divs)
 
-        def adj(p):
+        def adj(p: int) -> int:
             return thr(p) + p
 
         max_p = find_max_pension_for_funcs(thr, adj, cap=60_000)
-        brute = max(
-            p
-            for p in range(60_001)
-            if p <= calc_annual_allowance(thr(p), adj(p)).annual_allowance
-        )
+        brute = max(p for p in range(60_001) if p <= calc_annual_allowance(thr(p), adj(p)).annual_allowance)
         self.assertEqual(max_p, brute)
         self.assertEqual(max_p, 47_871)
 
     def test_cap_respected(self):
-        def thr(p):
+        def thr(p: int) -> int:
             return 300_000
 
-        def adj(p):
+        def adj(p: int) -> int:
             return 360_000  # constant high → AA 10000
 
         self.assertEqual(find_max_pension_for_funcs(thr, adj, cap=5_000), 5_000)
@@ -307,50 +269,43 @@ class TestFindMaxPensionForFuncs(unittest.TestCase):
 
 
 class TestFindMaxPensionSoleTrader(unittest.TestCase):
-    def _brute(self, total, cap=60_000):
+    # p is the NET (relief-at-source) amount paid; the AA applies to the
+    # GROSS input round(p*1.25), so feasibility compares gross to AA.
+    def _brute(self, total: int, cap: int = 60_000) -> int:
         return max(
             p
             for p in range(cap + 1)
-            if p
-            <= calc_annual_allowance(total - round(p * 1.25), total).annual_allowance
+            if round(p * 1.25) <= calc_annual_allowance(total - round(p * 1.25), total).annual_allowance
         )
 
     def test_no_taper_below_260k(self):
+        # AA £60,000 gross => max net £48,000.
         for total in [200_000, 250_000, 260_000]:
-            self.assertEqual(find_max_pension_sole_trader(total, cap=60_000), 60_000)
-            self.assertEqual(
-                find_max_pension_sole_trader(total, cap=60_000), self._brute(total)
-            )
+            self.assertEqual(find_max_pension_sole_trader(total, cap=60_000), 48_000)
+            self.assertEqual(find_max_pension_sole_trader(total, cap=60_000), self._brute(total))
 
-    def test_nonmonotonic_band(self):
-        # Band where large pension removes taper — previously under-capped 52500 vs 60000.
+    def test_tapered_band(self):
+        # Adjusted = total >260k, threshold stays >200k within the gross
+        # cap, so AA is the tapered amount: 275k => AA 52500 gross => net 42000.
         for total in [271_000, 272_000, 273_000, 274_000, 275_000]:
             with self.subTest(total=total):
-                self.assertEqual(
-                    find_max_pension_sole_trader(total, cap=60_000), 60_000
-                )
-                self.assertEqual(
-                    find_max_pension_sole_trader(total, cap=60_000), self._brute(total)
-                )
+                self.assertEqual(find_max_pension_sole_trader(total, cap=60_000), self._brute(total))
+        self.assertEqual(find_max_pension_sole_trader(275_000, cap=60_000), 42_000)
 
     def test_permanently_tapered(self):
-        # Never drops below 200k within cap → AA floor
-        self.assertEqual(find_max_pension_sole_trader(360_000, cap=60_000), 10_000)
-        self.assertEqual(
-            find_max_pension_sole_trader(360_000, cap=60_000), self._brute(360_000)
-        )
-        self.assertEqual(find_max_pension_sole_trader(310_000, cap=60_000), 35_000)
-        self.assertEqual(
-            find_max_pension_sole_trader(310_000, cap=60_000), self._brute(310_000)
-        )
+        # 360k => AA floor £10,000 gross => net £8,000.
+        self.assertEqual(find_max_pension_sole_trader(360_000, cap=60_000), 8_000)
+        self.assertEqual(find_max_pension_sole_trader(360_000, cap=60_000), self._brute(360_000))
+        # 310k => AA £35,000 gross => net £28,000.
+        self.assertEqual(find_max_pension_sole_trader(310_000, cap=60_000), 28_000)
+        self.assertEqual(find_max_pension_sole_trader(310_000, cap=60_000), self._brute(310_000))
 
     def test_cap_below_p_cross(self):
-        # total 275k, cap 40000 < p_cross 60000 → only tapered regime, should be min(cap, AA_tapered)
-        # AA_tapered at total 275k = 52500, so with cap 40000 expect 40000; with cap 60000 expect 60000
+        # total 275k: AA_tapered = 52500 gross => max net 42000 regardless
+        # of a higher net cap.
         self.assertEqual(find_max_pension_sole_trader(275_000, cap=40_000), 40_000)
-        self.assertEqual(find_max_pension_sole_trader(275_000, cap=52_000), 52_000)
-        # cap 55k >52500 but <60000 cross → still capped to AA_tapered 52500
-        self.assertEqual(find_max_pension_sole_trader(275_000, cap=55_000), 52_500)
+        self.assertEqual(find_max_pension_sole_trader(275_000, cap=52_000), 42_000)
+        self.assertEqual(find_max_pension_sole_trader(275_000, cap=55_000), 42_000)
         self.assertEqual(
             find_max_pension_sole_trader(275_000, cap=55_000),
             self._brute(275_000, cap=55_000),
@@ -364,9 +319,7 @@ class TestFindMaxPensionSoleTrader(unittest.TestCase):
             310_000,
         ]:
             with self.subTest(total=total):
-                self.assertEqual(
-                    find_max_pension_sole_trader(total, cap=60_000), self._brute(total)
-                )
+                self.assertEqual(find_max_pension_sole_trader(total, cap=60_000), self._brute(total))
                 self.assertEqual(
                     find_max_pension_sole_trader(total, cap=30_000),
                     self._brute(total, cap=30_000),
@@ -374,7 +327,7 @@ class TestFindMaxPensionSoleTrader(unittest.TestCase):
 
 
 class TestAnnualAllowanceIntegrationPAYE(unittest.TestCase):
-    def _find_step(self, breakdown, label):
+    def _find_step(self, breakdown: SalaryBreakdown, label: str) -> StepLine:
         for s in breakdown.steps:
             if s.label == label:
                 return s
@@ -406,40 +359,39 @@ class TestAnnualAllowanceIntegrationPAYE(unittest.TestCase):
         self.assertNotIn("Annual Allowance (tapered to £60,000)", labels)
 
     def test_paye_taper_caps_sacrifice(self):
-        # Salary 300k => threshold 300k => max 26667, 60k should be capped
+        # Salary 300k: threshold = adjusted = 300k (sacrifice add-back is
+        # already in threshold; PTM057100 adjusted = net + pension input,
+        # counted once) => AA = 60000-(300000-260000)/2 = 40000.
         b = PAYECalculator.calculate(300_000, salary_sacrifice=60_000, other_income=0)
         assert b.annual_allowance is not None
         self.assertTrue(b.annual_allowance.tapered)
-        self.assertEqual(b.annual_allowance.annual_allowance, 26_667)
-        self.assertEqual(b.inputs["salary_sacrifice"], 26_667)
-        self.assertEqual(b.inputs["annual_allowance"], 26_667)
+        self.assertEqual(b.annual_allowance.annual_allowance, 40_000)
+        self.assertEqual(b.annual_allowance.adjusted_income, 300_000)
+        self.assertEqual(b.inputs["salary_sacrifice"], 40_000)
+        self.assertEqual(b.inputs["annual_allowance"], 40_000)
         self.assertEqual(b.inputs["threshold_income"], 300_000)
         # AA line appears
-        self._find_step(b, "Annual Allowance (tapered to £26,667)")
+        self._find_step(b, "Annual Allowance (tapered to £40,000)")
 
     def test_paye_taper_via_other_income(self):
-        # Salary 250k + other 50k => threshold 300k => same cap
-        b = PAYECalculator.calculate(
-            250_000, salary_sacrifice=60_000, other_income=50_000
-        )
+        # Salary 250k + other 50k => threshold/adjusted 300k => same cap
+        b = PAYECalculator.calculate(250_000, salary_sacrifice=60_000, other_income=50_000)
         assert b.annual_allowance is not None
         self.assertTrue(b.annual_allowance.tapered)
-        self.assertEqual(b.inputs["salary_sacrifice"], 26_667)
+        self.assertEqual(b.inputs["salary_sacrifice"], 40_000)
 
     def test_paye_taper_boundary(self):
-        # Threshold 210k (e.g. salary 210k) + sacrifice 50k => adjusted 260k => no taper, so 60k not capped
-        # Salary 210k threshold 210k, max 56k+, so 50k stays
+        # Threshold/adjusted 210k <= 260k => no taper; full 60k allowed.
         b = PAYECalculator.calculate(210_000, salary_sacrifice=50_000, other_income=0)
         self.assertEqual(b.inputs["salary_sacrifice"], 50_000)
-        # But 60k would be capped
         b2 = PAYECalculator.calculate(210_000, salary_sacrifice=60_000, other_income=0)
-        self.assertLess(b2.inputs["salary_sacrifice"], 60_000)
+        self.assertEqual(b2.inputs["salary_sacrifice"], 60_000)
         assert b2.annual_allowance is not None
-        self.assertTrue(b2.annual_allowance.tapered)
+        self.assertFalse(b2.annual_allowance.tapered)
 
 
 class TestAnnualAllowanceIntegrationInsideIR35(unittest.TestCase):
-    def _find_step(self, breakdown, label):
+    def _find_step(self, breakdown: SalaryBreakdown, label: str) -> StepLine:
         for s in breakdown.steps:
             if s.label == label:
                 return s
@@ -447,14 +399,10 @@ class TestAnnualAllowanceIntegrationInsideIR35(unittest.TestCase):
 
     def test_other_income_taper(self):
         # Low day rate no taper; with large other_income cap
-        low = InsideIR35Calculator.calculate(
-            500, 240, salary_sacrifice=30_000, other_income=0
-        )
+        low = InsideIR35Calculator.calculate(500, 240, salary_sacrifice=30_000, other_income=0)
         assert low.annual_allowance is not None
         self.assertFalse(low.annual_allowance.tapered)
-        high = InsideIR35Calculator.calculate(
-            500, 240, salary_sacrifice=60_000, other_income=150_000
-        )
+        high = InsideIR35Calculator.calculate(500, 240, salary_sacrifice=60_000, other_income=200_000)
         assert high.annual_allowance is not None
         self.assertTrue(high.annual_allowance.tapered)
         self.assertLess(high.inputs["salary_sacrifice"], 60_000)
@@ -468,10 +416,8 @@ class TestAnnualAllowanceIntegrationInsideIR35(unittest.TestCase):
         self.assertEqual(b.year_taxable_income, b2.year_taxable_income + 20_000)
 
     def test_taper_caps_sacrifice(self):
-        # High day rate 1200 => gross ~247k, threshold ~247k => tapered
-        b = InsideIR35Calculator.calculate(
-            1200, 240, salary_sacrifice=60_000, other_income=0
-        )
+        # High day rate 1500 => gross ~310k, threshold/adjusted ~310k => tapered
+        b = InsideIR35Calculator.calculate(1500, 240, salary_sacrifice=60_000, other_income=0)
         assert b.annual_allowance is not None
         self.assertTrue(b.annual_allowance.tapered)
         self.assertLess(b.inputs["salary_sacrifice"], 60_000)
@@ -480,16 +426,12 @@ class TestAnnualAllowanceIntegrationInsideIR35(unittest.TestCase):
 class TestAnnualAllowanceIntegrationOutsideIR35(unittest.TestCase):
     def test_other_income_and_taper(self):
         # 500*240 revenue ~120k, dividends ~70k, total ~82k <200k no taper
-        no_taper = OutsideIR35Calculator.calculate(
-            500, 240, director_pension=50_000, other_income=0
-        )
+        no_taper = OutsideIR35Calculator.calculate(500, 240, director_pension=50_000, other_income=0)
         assert no_taper.annual_allowance is not None
         self.assertFalse(no_taper.annual_allowance.tapered)
         self.assertEqual(no_taper.inputs["director_pension"], 50_000)
         # With large other_income push over threshold
-        tapered = OutsideIR35Calculator.calculate(
-            800, 240, director_pension=60_000, other_income=150_000
-        )
+        tapered = OutsideIR35Calculator.calculate(800, 240, director_pension=60_000, other_income=150_000)
         assert tapered.annual_allowance is not None
         self.assertTrue(tapered.annual_allowance.tapered)
         self.assertLess(tapered.inputs["director_pension"], 60_000)
@@ -504,25 +446,20 @@ class TestAnnualAllowanceIntegrationOutsideIR35(unittest.TestCase):
         self.assertEqual(b.year_taxable_income, b2.year_taxable_income + 25_000)
 
     def test_pension_not_capped_when_below(self):
-        b = OutsideIR35Calculator.calculate(
-            500, 240, director_pension=10_000, other_income=0
-        )
+        b = OutsideIR35Calculator.calculate(500, 240, director_pension=10_000, other_income=0)
         self.assertEqual(b.inputs["director_pension"], 10_000)
 
 
 class TestAnnualAllowanceIntegrationSoleTrader(unittest.TestCase):
     def test_other_income_and_taper(self):
         # 500*240 turnover 120k, trading 120k <200k no taper
-        no_taper = SoleTraderCalculator.calculate(
-            500, 240, personal_pension=20_000, other_income=0
-        )
+        no_taper = SoleTraderCalculator.calculate(500, 240, personal_pension=20_000, other_income=0)
         assert no_taper.annual_allowance is not None
         self.assertFalse(no_taper.annual_allowance.tapered)
-        # With other income 100k, total 220k, pension 60k threshold 220-75=145 => but adjusted 220 >260? No, 220<260 so no taper
+        # With other income 100k, total 220k, pension 60k threshold 220-75=145
+        # => but adjusted 220 >260? No, 220<260 so no taper
         # Need larger: 800*240=192k +100k=292k => adjusted 292>260 and threshold with 60k => 217k >200 => taper
-        tapered = SoleTraderCalculator.calculate(
-            800, 240, personal_pension=60_000, other_income=100_000
-        )
+        tapered = SoleTraderCalculator.calculate(800, 240, personal_pension=60_000, other_income=100_000)
         assert tapered.annual_allowance is not None
         self.assertTrue(tapered.annual_allowance.tapered)
         self.assertLess(tapered.inputs["personal_pension"], 60_000)
@@ -536,25 +473,24 @@ class TestAnnualAllowanceIntegrationSoleTrader(unittest.TestCase):
 
     def test_high_profit_capped_to_floor(self):
         # 1500*240=360k turnover, total 360k => AA floor 10k
-        b = SoleTraderCalculator.calculate(
-            1500, 240, personal_pension=60_000, other_income=0
-        )
+        b = SoleTraderCalculator.calculate(1500, 240, personal_pension=60_000, other_income=0)
         assert b.annual_allowance is not None
         self.assertTrue(b.annual_allowance.tapered)
-        self.assertEqual(b.inputs["personal_pension"], 10_000)
+        # AA floor £10,000 gross => max net £8,000
+        self.assertEqual(b.inputs["personal_pension"], 8_000)
         self.assertEqual(b.inputs["annual_allowance"], 10_000)
 
     def test_relief_can_avoid_taper(self):
-        # Total 250k: threshold without pension 250k >200k, adjusted 250k <260k => no taper, but with pension 60k threshold 175k => no taper
+        # Total 250k: threshold without pension 250k >200k, adjusted 250k <260k
+        # => no taper, but with pension 60k threshold 175k => no taper
         # So pension 60k should not be capped when total <260k even though threshold >200k?
         # Actually adjusted 250k <260k => no taper, so 60k stays
-        b = SoleTraderCalculator.calculate(
-            1000, 240, personal_pension=60_000, other_income=10_000
-        )
-        # 1000*240=240k +10k=250k => adjusted 250k <260k => no taper
+        b = SoleTraderCalculator.calculate(1000, 240, personal_pension=60_000, other_income=10_000)
+        # 1000*240=240k +10k=250k => adjusted 250k <260k => no taper;
+        # £60,000 AA is gross, so net input caps at £48,000.
         assert b.annual_allowance is not None
         self.assertFalse(b.annual_allowance.tapered)
-        self.assertEqual(b.inputs["personal_pension"], 60_000)
+        self.assertEqual(b.inputs["personal_pension"], 48_000)
 
 
 if __name__ == "__main__":

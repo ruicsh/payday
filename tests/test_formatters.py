@@ -1,6 +1,7 @@
 import unittest
+
+from payday.formatters import format_breakdown, format_gbp
 from payday.models import SalaryBreakdown, StepLine
-from payday.formatters import format_gbp, format_breakdown
 
 
 class TestFormatGbp(unittest.TestCase):
@@ -74,7 +75,12 @@ class TestFormatBreakdown(unittest.TestCase):
         ]
         breakdown = SalaryBreakdown(
             mode="Outside IR35",
-            inputs={"day_rate": 500, "working_days": 240},
+            inputs={
+                "day_rate": 500,
+                "working_days": 240,
+                "salary": 12570,
+                "net_dividends": 67430,
+            },
             steps=steps,
             annual_take_home=80000,
             display_take_home=6667,
@@ -84,6 +90,22 @@ class TestFormatBreakdown(unittest.TestCase):
         self.assertIn("(Salary: £12,570", output)
         self.assertIn("Dividends: £67,430)", output)
         self.assertIn("(£500/day × 240 days)", output)
+
+    def test_format_outside_ir35_synthesizes_dividends_when_not_recorded(self):
+        steps = [
+            StepLine("Company Revenue", 120000),
+            StepLine("Take-Home", 80000, is_subtotal=True),
+        ]
+        breakdown = SalaryBreakdown(
+            mode="Outside IR35",
+            inputs={"salary": 12570},
+            steps=steps,
+            annual_take_home=80000,
+            display_take_home=6667,
+        )
+        output = format_breakdown(breakdown)
+        # net_dividends synthesized as annual_take_home - salary (80000 - 12570).
+        self.assertIn("Dividends: £67,430)", output)
 
     def test_format_inside_ir35_day_rate_context(self):
         steps = [

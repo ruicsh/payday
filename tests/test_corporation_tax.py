@@ -1,4 +1,5 @@
 import unittest
+
 from payday.corporation_tax import calc_corporation_tax
 
 

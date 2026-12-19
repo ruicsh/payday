@@ -13,67 +13,18 @@ import os
 import tempfile
 import unittest
 from io import StringIO
-from unittest.mock import patch
+from typing import Any
+from unittest.mock import MagicMock, patch
+
+from helpers import FindMixin
 
 from payday.calculators.outside_ir35 import OutsideIR35Calculator
-from payday.constants import PERSONAL_ALLOWANCE, EMPLOYMENT_ALLOWANCE
 from payday.config import load_config
-from payday.models import StepLine
+from payday.constants import EMPLOYMENT_ALLOWANCE, PERSONAL_ALLOWANCE
+from payday.models import SalaryBreakdown
 
 
-class _FindMixin:
-    def _find(self, bd, label: str) -> StepLine:
-        for s in bd.steps:
-            if s.label == label:
-                return s
-        raise AssertionError(f"Step '{label}' not found")
-
-    def _assert_waterfall_reconciles(self, bd) -> None:
-        """Assert company subtotals and Take-Home reconcile with the waterfall.
-
-        Company Profit / Distributable are linear running sums from revenue.
-        Take-Home is verified as salary - IT - EE NI + net_dividends - loans
-        (salary was subtracted to get profit, so a flat cumulative sum would
-        be misleading). Informational lines are skipped.
-
-        Raises AssertionError (rather than calling self.assertEquals) so the
-        helper type-checks as a plain mixin without a TestCase base.
-        """
-        skip_labels = {"20-Day Take-Home", "Year Taxable Income"}
-        running = 0
-        for step in bd.steps:
-            if step.label in skip_labels:
-                continue
-            if step.label == "Take-Home":
-                salary = bd.inputs.get("salary", 0)
-                net_divs = bd.inputs.get("net_dividends", 0)
-                it = bd.income_tax.total_tax if bd.income_tax else 0
-                ee = bd.employee_ni.total_ni if bd.employee_ni else 0
-                sl = bd.student_loan.repayment if bd.student_loan else 0
-                pgl = bd.postgraduate_loan.repayment if bd.postgraduate_loan else 0
-                expected = salary - it - ee + net_divs - sl - pgl
-                if step.amount != expected:
-                    raise AssertionError(
-                        f"Take-Home {step.amount} != expected {expected} "
-                        f"(salary {salary} - IT {it} - EE {ee} + net_divs {net_divs} - SL {sl} - PGL {pgl})"
-                    )
-                if step.amount != bd.annual_take_home:
-                    raise AssertionError(
-                        f"Take-Home {step.amount} != annual_take_home {bd.annual_take_home}"
-                    )
-                # Don't feed Take-Home into running for subsequent checks (informational)
-                continue
-            if step.is_subtotal:
-                if step.amount != running:
-                    raise AssertionError(
-                        f"Subtotal '{step.label}' {step.amount} != running sum {running}"
-                    )
-                running = step.amount
-            else:
-                running += step.amount
-
-
-class TestDirectorSalary(_FindMixin, unittest.TestCase):
+class TestDirectorSalary(FindMixin, unittest.TestCase):
     def test_default_salary_is_12570(self):
         bd = OutsideIR35Calculator.calculate(500, 240)
         self.assertEqual(self._find(bd, "Director Salary").amount, -PERSONAL_ALLOWANCE)
@@ -138,12 +89,8 @@ class TestDirectorSalary(_FindMixin, unittest.TestCase):
         self.assertIn("net_dividends", bd.inputs)
 
     def test_custom_salary_scotland_differs_from_ruk(self):
-        ruk = OutsideIR35Calculator.calculate(
-            500, 240, director_salary=50_000, region="rest_of_uk"
-        )
-        scot = OutsideIR35Calculator.calculate(
-            500, 240, director_salary=50_000, region="scotland"
-        )
+        ruk = OutsideIR35Calculator.calculate(500, 240, director_salary=50_000, region="rest_of_uk")
+        scot = OutsideIR35Calculator.calculate(500, 240, director_salary=50_000, region="scotland")
         assert ruk.income_tax is not None
         assert scot.income_tax is not None
         # Scottish rates differ at 50k (42% vs 40% on higher slice above 43,662)
@@ -166,7 +113,7 @@ class TestDirectorSalary(_FindMixin, unittest.TestCase):
         self.assertEqual(bd.dividend_tax.total_tax, 0)
 
 
-class TestCompanyExpenses(_FindMixin, unittest.TestCase):
+class TestCompanyExpenses(FindMixin, unittest.TestCase):
     def test_expenses_reduce_profit_and_shown_in_waterfall(self):
         no_exp = OutsideIR35Calculator.calculate(500, 240)
         with_exp = OutsideIR35Calculator.calculate(500, 240, company_expenses=5_000)
@@ -177,9 +124,7 @@ class TestCompanyExpenses(_FindMixin, unittest.TestCase):
         )
         assert with_exp.corporation_tax is not None
         assert no_exp.corporation_tax is not None
-        self.assertLess(
-            with_exp.corporation_tax.total_ct, no_exp.corporation_tax.total_ct
-        )
+        self.assertLess(with_exp.corporation_tax.total_ct, no_exp.corporation_tax.total_ct)
         self.assertIn("company_expenses", with_exp.inputs)
         self.assertNotIn("company_expenses", no_exp.inputs)
 
@@ -193,7 +138,7 @@ class TestCompanyExpenses(_FindMixin, unittest.TestCase):
             OutsideIR35Calculator.calculate(500, 240, company_expenses=-1)
 
 
-class TestEmploymentAllowance(_FindMixin, unittest.TestCase):
+class TestEmploymentAllowance(FindMixin, unittest.TestCase):
     def test_default_no_allowance(self):
         bd = OutsideIR35Calculator.calculate(500, 240)
         labels = [s.label for s in bd.steps]
@@ -220,21 +165,15 @@ class TestEmploymentAllowance(_FindMixin, unittest.TestCase):
     def test_allowance_partially_offsets_large_salary(self):
         # £80k salary -> ER NI (80k-5k)*15% = 11,250 > EA 10,500 -> leaves £750 net
         # Display shows gross ER NI so waterfall reconciles; net visible via gross+EA.
-        bd = OutsideIR35Calculator.calculate(
-            500, 240, director_salary=80_000, employment_allowance=True
-        )
+        bd = OutsideIR35Calculator.calculate(500, 240, director_salary=80_000, employment_allowance=True)
         self.assertEqual(self._find(bd, "Employer NI (15%)").amount, -11_250)
         self.assertEqual(self._find(bd, "Employment Allowance").amount, 10_500)
         # Without EA, ER NI would be -11,250
-        no_ea = OutsideIR35Calculator.calculate(
-            500, 240, director_salary=80_000, employment_allowance=False
-        )
+        no_ea = OutsideIR35Calculator.calculate(500, 240, director_salary=80_000, employment_allowance=False)
         self.assertEqual(self._find(no_ea, "Employer NI (15%)").amount, -11_250)
 
     def test_allowance_no_effect_when_salary_below_secondary_threshold(self):
-        bd = OutsideIR35Calculator.calculate(
-            500, 240, director_salary=4_000, employment_allowance=True
-        )
+        bd = OutsideIR35Calculator.calculate(500, 240, director_salary=4_000, employment_allowance=True)
         self.assertEqual(self._find(bd, "Employer NI (15%)").amount, 0)
         labels = [s.label for s in bd.steps]
         # EA line only when actually used
@@ -245,7 +184,7 @@ class TestEmploymentAllowance(_FindMixin, unittest.TestCase):
         self.assertEqual(EMPLOYMENT_ALLOWANCE, 10_500)
 
 
-class TestRetainedProfit(_FindMixin, unittest.TestCase):
+class TestRetainedProfit(FindMixin, unittest.TestCase):
     def test_retained_reduces_dividends_and_div_tax(self):
         no_ret = OutsideIR35Calculator.calculate(500, 240)
         with_ret = OutsideIR35Calculator.calculate(500, 240, retained_profit=20_000)
@@ -278,9 +217,7 @@ class TestRetainedProfit(_FindMixin, unittest.TestCase):
         with_ret = OutsideIR35Calculator.calculate(500, 240, retained_profit=20_000)
         assert no_ret.corporation_tax is not None
         assert with_ret.corporation_tax is not None
-        self.assertEqual(
-            no_ret.corporation_tax.total_ct, with_ret.corporation_tax.total_ct
-        )
+        self.assertEqual(no_ret.corporation_tax.total_ct, with_ret.corporation_tax.total_ct)
         self.assertEqual(
             self._find(no_ret, "Company Profit").amount,
             self._find(with_ret, "Company Profit").amount,
@@ -309,7 +246,7 @@ class TestRetainedProfit(_FindMixin, unittest.TestCase):
         self.assertEqual(self._find(bd, "Retained in Company").amount, -20_000)
 
 
-class TestIntegration(_FindMixin, unittest.TestCase):
+class TestIntegration(FindMixin, unittest.TestCase):
     def test_all_features_combined(self):
         bd = OutsideIR35Calculator.calculate(
             600,
@@ -332,7 +269,7 @@ class TestIntegration(_FindMixin, unittest.TestCase):
         self.assertGreater(bd.annual_take_home, 0)
 
 
-class TestWaterfallReconciliation(_FindMixin, unittest.TestCase):
+class TestWaterfallReconciliation(FindMixin, unittest.TestCase):
     def test_default_waterfall_reconciles(self):
         bd = OutsideIR35Calculator.calculate(500, 240)
         self._assert_waterfall_reconciles(bd)
@@ -342,15 +279,11 @@ class TestWaterfallReconciliation(_FindMixin, unittest.TestCase):
         self._assert_waterfall_reconciles(bd)
 
     def test_ea_partial_reconciles(self):
-        bd = OutsideIR35Calculator.calculate(
-            500, 240, director_salary=80_000, employment_allowance=True
-        )
+        bd = OutsideIR35Calculator.calculate(500, 240, director_salary=80_000, employment_allowance=True)
         self._assert_waterfall_reconciles(bd)
 
     def test_ea_below_threshold_reconciles(self):
-        bd = OutsideIR35Calculator.calculate(
-            500, 240, director_salary=4_000, employment_allowance=True
-        )
+        bd = OutsideIR35Calculator.calculate(500, 240, director_salary=4_000, employment_allowance=True)
         self._assert_waterfall_reconciles(bd)
 
     def test_retained_reconciles(self):
@@ -395,11 +328,10 @@ class TestWaterfallReconciliation(_FindMixin, unittest.TestCase):
 
 
 class TestNewConfigFields(unittest.TestCase):
-    def _write(self, data):
-        f = tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False)
-        json.dump(data, f)
-        f.close()
-        return f.name
+    def _write(self, data: dict[str, Any]) -> str:
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
+            json.dump(data, f)
+            return f.name
 
     def test_director_salary_accepted(self):
         for val in (12_570, 0, True, None):
@@ -488,37 +420,34 @@ class TestNewConfigFields(unittest.TestCase):
 
 class TestOutsideIR35CLI(unittest.TestCase):
     def test_prompt_employment_allowance_config_true(self):
-        from payday.cli import prompt_employment_allowance
+        from payday.prompts import prompt_employment_allowance
 
         with patch("sys.stdout", new_callable=StringIO):
             self.assertTrue(prompt_employment_allowance({"employment_allowance": True}))
 
     def test_prompt_employment_allowance_config_false(self):
-        from payday.cli import prompt_employment_allowance
+        from payday.prompts import prompt_employment_allowance
 
         with patch("sys.stdout", new_callable=StringIO):
-            self.assertFalse(
-                prompt_employment_allowance({"employment_allowance": False})
-            )
+            self.assertFalse(prompt_employment_allowance({"employment_allowance": False}))
 
     def test_prompt_employment_allowance_interactive_yes(self):
-        from payday.cli import prompt_employment_allowance
+        from payday.prompts import prompt_employment_allowance
 
         with patch("builtins.input", return_value="y"):
             self.assertTrue(prompt_employment_allowance())
 
     def test_prompt_employment_allowance_interactive_no(self):
-        from payday.cli import prompt_employment_allowance
+        from payday.prompts import prompt_employment_allowance
 
         with patch("builtins.input", return_value="n"):
             self.assertFalse(prompt_employment_allowance())
 
-    @patch("payday.cli.OutsideIR35Calculator.calculate")
+    @patch("payday.command_line_interface.OutsideIR35Calculator.calculate")
     @patch("builtins.input", side_effect=["n"])
     @patch("sys.stdout", new_callable=StringIO)
-    def test_full_config_with_all_new_fields(self, mock_stdout, mock_input, mock_calc):
-        from payday.cli import run_once
-        from payday.models import SalaryBreakdown
+    def test_full_config_with_all_new_fields(self, mock_stdout: StringIO, mock_input: MagicMock, mock_calc: MagicMock):
+        from payday.command_line_interface import run_once
 
         mock_calc.return_value = SalaryBreakdown(
             mode="Outside IR35",
@@ -551,7 +480,7 @@ class TestOutsideIR35CLI(unittest.TestCase):
         self.assertTrue(kwargs["employment_allowance"])
         self.assertEqual(kwargs["region"], "scotland")
 
-    @patch("payday.cli.OutsideIR35Calculator.calculate")
+    @patch("payday.command_line_interface.OutsideIR35Calculator.calculate")
     @patch(
         "builtins.input",
         side_effect=[
@@ -576,10 +505,9 @@ class TestOutsideIR35CLI(unittest.TestCase):
     )
     @patch("sys.stdout", new_callable=StringIO)
     def test_interactive_prompts_all_new_fields(
-        self, mock_stdout, mock_input, mock_calc
+        self, mock_stdout: StringIO, mock_input: MagicMock, mock_calc: MagicMock
     ):
-        from payday.cli import run_once
-        from payday.models import SalaryBreakdown
+        from payday.command_line_interface import run_once
 
         mock_calc.return_value = SalaryBreakdown(
             mode="Outside IR35",

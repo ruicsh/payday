@@ -1,8 +1,9 @@
 import unittest
+
 from payday.income_tax import (
     calc_adjusted_net_income,
-    calc_personal_allowance,
     calc_income_tax,
+    calc_personal_allowance,
 )
 from payday.models import IncomeTaxResult
 
@@ -175,22 +176,21 @@ class TestIncomeTax(unittest.TestCase):
         self.assertEqual(res.top_band, 0)
 
     def test_scotland_top_rate(self):
-        # Scotland 150k, PA 0 -> taxable 150000
-        # 3967@19 + 12989@20 + 14136@21 + 31338@42 + 50140@45 + 37430@48 = 60012
+        # Scotland 150k, PA 0 -> taxable 150000. HMRC after-allowances
+        # bands: advanced £62,431-£125,140, top over £125,140 (taxable).
+        # 3967@19 + 12989@20 + 14136@21 + 31338@42 + 62710@45 + 24860@48 = 59636
         res = calc_income_tax(150000, 0, region="scotland")
-        self.assertEqual(res.total_tax, 60012)
-        self.assertEqual(res.advanced_band, 50140)
-        self.assertEqual(res.top_band, 37430)
+        self.assertEqual(res.total_tax, 59636)
+        self.assertEqual(res.advanced_band, 62710)
+        self.assertEqual(res.top_band, 24860)
 
     def test_scotland_advanced_top_boundary(self):
-        # Regression: advanced must cap at 50140 (112570-62430), top starts at 112570.
-        # Before the fix advanced was 62710 (125140-62430).
-        res = calc_income_tax(150000, 0, region="scotland")
-        self.assertEqual(res.advanced_band, 50140)
-        res2 = calc_income_tax(125140, 12570, region="scotland")
-        # 125140-12570=112570 taxable -> exactly fills advanced, no top
-        self.assertEqual(res2.advanced_band, 50140)
-        self.assertEqual(res2.top_band, 0)
+        # Advanced fills to taxable £125,140; top starts above it.
+        res = calc_income_tax(125140, 0, region="scotland")
+        self.assertEqual(res.advanced_band, 62710)
+        self.assertEqual(res.top_band, 0)
+        res2 = calc_income_tax(125141, 0, region="scotland")
+        self.assertEqual(res2.top_band, 1)
 
     def test_scotland_aliases_normalise_to_rest_of_uk(self):
         for alias in ("england", "wales", "northern_ireland", "rest_of_uk", None):
@@ -238,33 +238,48 @@ class TestIncomeTax(unittest.TestCase):
         # New 40k on top of 50k existing: remaining basic shrinks
         # Without ext remaining basic 270; with ext 2472 -> tax lower
         no_ext = calc_income_tax(40000, 12570, existing_income=50000)
-        with_ext = calc_income_tax(
-            40000, 12570, existing_income=50000, basic_rate_band_extension=2202
-        )
+        with_ext = calc_income_tax(40000, 12570, existing_income=50000, basic_rate_band_extension=2202)
         self.assertEqual(no_ext.basic_band, 270)
         self.assertEqual(with_ext.basic_band, 2472)
         self.assertLess(with_ext.total_tax, no_ext.total_tax)
 
     def test_scotland_band_extension_intermediate(self):
-        # 50k Scotland G=2,188 extends intermediate 31,092→33,280
-        # No ext 8,983 -> with ext 8,523 (diff 460 at 21%)
+        # FA 2004 s192(4A): Scottish basic limit and every higher limit
+        # increase by the gross contribution; starter limit unchanged.
+        # 50k G=2,188: basic widens, intermediate width unchanged (14136),
+        # higher shrinks to 4150. Saving 482 (slice moves 42%->20%).
         no_ext = calc_income_tax(50000, 12570, region="scotland")
-        with_ext = calc_income_tax(
-            50000, 12570, region="scotland", basic_rate_band_extension=2188
-        )
+        with_ext = calc_income_tax(50000, 12570, region="scotland", basic_rate_band_extension=2188)
         self.assertEqual(no_ext.total_tax, 8983)
-        self.assertEqual(with_ext.total_tax, 8523)
-        self.assertEqual(with_ext.intermediate_band, 16324)
+        self.assertEqual(with_ext.total_tax, 8501)
+        self.assertEqual(with_ext.basic_band, 15177)
+        self.assertEqual(with_ext.intermediate_band, 14136)
         self.assertEqual(with_ext.higher_band, 4150)
 
+    def test_scotland_band_extension_intermediate_taxpayer(self):
+        # Intermediate-rate taxpayer gets 1% extra relief on the gross
+        # contribution (21%->20% slice), not zero.
+        no_ext = calc_income_tax(40000, 12570, region="scotland")
+        with_ext = calc_income_tax(40000, 12570, region="scotland", basic_rate_band_extension=3000)
+        self.assertEqual(no_ext.total_tax, 5552)
+        self.assertEqual(with_ext.total_tax, 5522)
+
     def test_scotland_band_extension_higher_and_advanced_shift(self):
-        # 80k Scotland G=2,202: intermediate +2202, higher unchanged,
-        # advanced shrinks (5000 -> 2798) as thresholds shift
-        with_ext = calc_income_tax(
-            80000, 12570, region="scotland", basic_rate_band_extension=2202
-        )
+        # 80k Scotland G=2,202: all limits above starter shift up;
+        # advanced shrinks (5000 -> 2798)
+        with_ext = calc_income_tax(80000, 12570, region="scotland", basic_rate_band_extension=2202)
         self.assertEqual(with_ext.advanced_band, 2798)
-        self.assertEqual(with_ext.total_tax, 21204)
+        self.assertEqual(with_ext.total_tax, 21182)
+
+    def test_ruk_band_extension_additional_rate(self):
+        # FA 2004 s192(4): basic AND higher limits increase. At the
+        # additional rate the claim is worth 25% of gross (20% slice
+        # 40%->20% plus 5% slice 45%->40%).
+        no_ext = calc_income_tax(200000, 0)
+        with_ext = calc_income_tax(200000, 0, basic_rate_band_extension=10000)
+        self.assertEqual(no_ext.total_tax, 76203)
+        self.assertEqual(with_ext.total_tax, 73703)
+        self.assertEqual(with_ext.additional_band, 64860)
 
     def test_band_extension_zero_is_default(self):
         # Explicit 0 must equal default (no arg)
@@ -272,9 +287,7 @@ class TestIncomeTax(unittest.TestCase):
         explicit = calc_income_tax(80000, 12570, basic_rate_band_extension=0)
         self.assertEqual(default.total_tax, explicit.total_tax)
         scot_default = calc_income_tax(80000, 12570, region="scotland")
-        scot_explicit = calc_income_tax(
-            80000, 12570, region="scotland", basic_rate_band_extension=0
-        )
+        scot_explicit = calc_income_tax(80000, 12570, region="scotland", basic_rate_band_extension=0)
         self.assertEqual(scot_default.total_tax, scot_explicit.total_tax)
 
 

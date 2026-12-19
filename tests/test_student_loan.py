@@ -1,4 +1,8 @@
 import unittest
+
+from payday.calculators.inside_ir35 import InsideIR35Calculator
+from payday.calculators.outside_ir35 import OutsideIR35Calculator
+from payday.calculators.pay_as_you_earn import PAYECalculator
 from payday.constants import (
     STUDENT_LOAN_PLAN1_THRESHOLD,
     STUDENT_LOAN_PLAN2_THRESHOLD,
@@ -6,14 +10,12 @@ from payday.constants import (
     STUDENT_LOAN_PLAN5_THRESHOLD,
     STUDENT_LOAN_POSTGRADUATE_THRESHOLD,
 )
+from payday.models import SalaryBreakdown, StepLine
 from payday.student_loan import (
     VALID_STUDENT_LOAN_PLANS,
     calc_postgraduate_loan,
     calc_student_loan,
 )
-from payday.calculators.inside_ir35 import InsideIR35Calculator
-from payday.calculators.outside_ir35 import OutsideIR35Calculator
-from payday.calculators.paye import PAYECalculator
 
 
 class TestConstants(unittest.TestCase):
@@ -51,6 +53,13 @@ class TestCalcStudentLoan(unittest.TestCase):
         self.assertEqual(res.repayment, 505)
         self.assertEqual(res.threshold, 29_385)
         self.assertEqual(res.rate, 0.09)
+
+    def test_float_existing_income_not_pre_rounded(self):
+        # Excess is £5,627.50; repayment must use the unrounded excess:
+        # 9% x 5627.50 = 506.475 -> 506 (not 507 via pre-rounding to 5628).
+        res = calc_student_loan(35000, "plan2", 12.50)
+        self.assertEqual(res.repayment, 506)
+        self.assertEqual(res.income_above_threshold, 5628)
 
     def test_plan1_30k(self):
         # 30000 - 26900 = 3100, 9% = 279
@@ -165,7 +174,7 @@ class TestCalcPostgraduateLoan(unittest.TestCase):
 
 
 class TestPAYEWithStudentLoan(unittest.TestCase):
-    def _find_step(self, breakdown, label):
+    def _find_step(self, breakdown: SalaryBreakdown, label: str) -> StepLine:
         for step in breakdown.steps:
             if step.label == label:
                 return step
@@ -173,9 +182,7 @@ class TestPAYEWithStudentLoan(unittest.TestCase):
 
     def test_no_loan_backward_compatible(self):
         default = PAYECalculator.calculate(50000)
-        explicit = PAYECalculator.calculate(
-            50000, student_loan_plan=None, postgraduate_loan=False
-        )
+        explicit = PAYECalculator.calculate(50000, student_loan_plan=None, postgraduate_loan=False)
         self.assertEqual(default.annual_take_home, explicit.annual_take_home)
         self.assertEqual(default.steps, explicit.steps)
         self.assertIsNone(explicit.student_loan)
@@ -205,9 +212,7 @@ class TestPAYEWithStudentLoan(unittest.TestCase):
         self.assertNotIn("Student Loan", labels)
 
     def test_stacked_plan_and_postgraduate(self):
-        breakdown = PAYECalculator.calculate(
-            50000, student_loan_plan="plan2", postgraduate_loan=True
-        )
+        breakdown = PAYECalculator.calculate(50000, student_loan_plan="plan2", postgraduate_loan=True)
         assert breakdown.student_loan is not None
         assert breakdown.postgraduate_loan is not None
         self.assertEqual(breakdown.student_loan.repayment, 1855)
@@ -230,9 +235,7 @@ class TestPAYEWithStudentLoan(unittest.TestCase):
         # £50k salary, £10k sacrifice → effective £40k
         # Plan2 on 40k: 40000-29385=10615 * 0.09 = 955
         # vs 50k no sacrifice: 1855
-        with_sac = PAYECalculator.calculate(
-            50000, salary_sacrifice=10000, student_loan_plan="plan2"
-        )
+        with_sac = PAYECalculator.calculate(50000, salary_sacrifice=10000, student_loan_plan="plan2")
         no_sac = PAYECalculator.calculate(50000, student_loan_plan="plan2")
         assert with_sac.student_loan is not None
         assert no_sac.student_loan is not None
@@ -240,9 +243,7 @@ class TestPAYEWithStudentLoan(unittest.TestCase):
         self.assertLess(with_sac.student_loan.repayment, no_sac.student_loan.repayment)
 
     def test_inputs_stored(self):
-        breakdown = PAYECalculator.calculate(
-            50000, student_loan_plan="plan5", postgraduate_loan=True
-        )
+        breakdown = PAYECalculator.calculate(50000, student_loan_plan="plan5", postgraduate_loan=True)
         self.assertEqual(breakdown.inputs.get("student_loan_plan"), "plan5")
         self.assertTrue(breakdown.inputs.get("postgraduate_loan"))
 
@@ -253,7 +254,7 @@ class TestPAYEWithStudentLoan(unittest.TestCase):
 
 
 class TestInsideIR35WithStudentLoan(unittest.TestCase):
-    def _find_step(self, breakdown, label):
+    def _find_step(self, breakdown: SalaryBreakdown, label: str) -> StepLine:
         for step in breakdown.steps:
             if step.label == label:
                 return step
@@ -261,9 +262,7 @@ class TestInsideIR35WithStudentLoan(unittest.TestCase):
 
     def test_no_loan_backward_compatible(self):
         default = InsideIR35Calculator.calculate(600, 227)
-        explicit = InsideIR35Calculator.calculate(
-            600, 227, student_loan_plan=None, postgraduate_loan=False
-        )
+        explicit = InsideIR35Calculator.calculate(600, 227, student_loan_plan=None, postgraduate_loan=False)
         self.assertEqual(default.annual_take_home, explicit.annual_take_home)
 
     def test_plan2_deducted_from_gross(self):
@@ -276,35 +275,23 @@ class TestInsideIR35WithStudentLoan(unittest.TestCase):
 
     def test_existing_income_prorated(self):
         # existing 25k, gross ~100k+, repayment should account for remaining threshold
-        no_existing = InsideIR35Calculator.calculate(
-            600, 227, student_loan_plan="plan2", existing_income=0
-        )
-        with_existing = InsideIR35Calculator.calculate(
-            600, 227, student_loan_plan="plan2", existing_income=25000
-        )
+        no_existing = InsideIR35Calculator.calculate(600, 227, student_loan_plan="plan2", existing_income=0)
+        with_existing = InsideIR35Calculator.calculate(600, 227, student_loan_plan="plan2", existing_income=25000)
         assert no_existing.student_loan is not None
         assert with_existing.student_loan is not None
         # With existing 25k below threshold, repayment is higher (less remaining threshold)
         # 25k consumes 25k of the 29385 threshold, leaving only 4385 before this contract repays
-        self.assertGreater(
-            with_existing.student_loan.repayment, no_existing.student_loan.repayment
-        )
+        self.assertGreater(with_existing.student_loan.repayment, no_existing.student_loan.repayment)
 
     def test_stacked_loans_inside_ir35(self):
-        breakdown = InsideIR35Calculator.calculate(
-            600, 227, student_loan_plan="plan1", postgraduate_loan=True
-        )
+        breakdown = InsideIR35Calculator.calculate(600, 227, student_loan_plan="plan1", postgraduate_loan=True)
         assert breakdown.student_loan is not None
         assert breakdown.postgraduate_loan is not None
         self._find_step(breakdown, "Student Loan")
         self._find_step(breakdown, "Postgraduate Loan (Plan 3)")
         no_loan = InsideIR35Calculator.calculate(600, 227)
-        expected_diff = (
-            breakdown.student_loan.repayment + breakdown.postgraduate_loan.repayment
-        )
-        self.assertEqual(
-            no_loan.annual_take_home - breakdown.annual_take_home, expected_diff
-        )
+        expected_diff = breakdown.student_loan.repayment + breakdown.postgraduate_loan.repayment
+        self.assertEqual(no_loan.annual_take_home - breakdown.annual_take_home, expected_diff)
 
     def test_postgraduate_only_inside_ir35(self):
         breakdown = InsideIR35Calculator.calculate(600, 227, postgraduate_loan=True)
@@ -314,7 +301,7 @@ class TestInsideIR35WithStudentLoan(unittest.TestCase):
 
 
 class TestOutsideIR35WithStudentLoan(unittest.TestCase):
-    def _find_step(self, breakdown, label):
+    def _find_step(self, breakdown: SalaryBreakdown, label: str) -> StepLine:
         for step in breakdown.steps:
             if step.label == label:
                 return step
@@ -322,9 +309,7 @@ class TestOutsideIR35WithStudentLoan(unittest.TestCase):
 
     def test_no_loan_backward_compatible(self):
         default = OutsideIR35Calculator.calculate(600, 227)
-        explicit = OutsideIR35Calculator.calculate(
-            600, 227, student_loan_plan=None, postgraduate_loan=False
-        )
+        explicit = OutsideIR35Calculator.calculate(600, 227, student_loan_plan=None, postgraduate_loan=False)
         self.assertEqual(default.annual_take_home, explicit.annual_take_home)
         self.assertEqual(default.steps, explicit.steps)
 
@@ -347,9 +332,7 @@ class TestOutsideIR35WithStudentLoan(unittest.TestCase):
 
     def test_stacked_loans(self):
         no_loan = OutsideIR35Calculator.calculate(600, 227)
-        stacked = OutsideIR35Calculator.calculate(
-            600, 227, student_loan_plan="plan1", postgraduate_loan=True
-        )
+        stacked = OutsideIR35Calculator.calculate(600, 227, student_loan_plan="plan1", postgraduate_loan=True)
         assert stacked.student_loan is not None
         assert stacked.postgraduate_loan is not None
         self._find_step(stacked, "Student Loan")
@@ -363,15 +346,11 @@ class TestOutsideIR35WithStudentLoan(unittest.TestCase):
         no_existing = OutsideIR35Calculator.calculate(
             600, 227, student_loan_plan="plan2", existing_income=0, existing_dividends=0
         )
-        with_existing = OutsideIR35Calculator.calculate(
-            600, 227, student_loan_plan="plan2", existing_dividends=25000
-        )
+        with_existing = OutsideIR35Calculator.calculate(600, 227, student_loan_plan="plan2", existing_dividends=25000)
         assert no_existing.student_loan is not None
         assert with_existing.student_loan is not None
         # Existing 25k dividends consume most of the 29385 threshold.
-        self.assertGreater(
-            with_existing.student_loan.repayment, no_existing.student_loan.repayment
-        )
+        self.assertGreater(with_existing.student_loan.repayment, no_existing.student_loan.repayment)
 
     def test_not_deducted_from_company_profit(self):
         # Student loan is a personal Self Assessment deduction — it must not
@@ -382,17 +361,11 @@ class TestOutsideIR35WithStudentLoan(unittest.TestCase):
         assert with_loan.corporation_tax is not None
         assert no_loan.dividend_tax is not None
         assert with_loan.dividend_tax is not None
-        self.assertEqual(
-            no_loan.corporation_tax.total_ct, with_loan.corporation_tax.total_ct
-        )
-        self.assertEqual(
-            no_loan.dividend_tax.total_tax, with_loan.dividend_tax.total_tax
-        )
+        self.assertEqual(no_loan.corporation_tax.total_ct, with_loan.corporation_tax.total_ct)
+        self.assertEqual(no_loan.dividend_tax.total_tax, with_loan.dividend_tax.total_tax)
 
     def test_inputs_stored(self):
-        b = OutsideIR35Calculator.calculate(
-            500, 200, student_loan_plan="plan4", postgraduate_loan=True
-        )
+        b = OutsideIR35Calculator.calculate(500, 200, student_loan_plan="plan4", postgraduate_loan=True)
         self.assertEqual(b.inputs.get("student_loan_plan"), "plan4")
         self.assertTrue(b.inputs.get("postgraduate_loan"))
 

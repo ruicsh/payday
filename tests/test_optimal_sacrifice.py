@@ -1,10 +1,11 @@
 import unittest
+
+from payday.calculators.inside_ir35 import InsideIR35Calculator
 from payday.calculators.optimal_sacrifice import (
-    calc_optimal_sacrifice_paye,
     calc_optimal_sacrifice_inside_ir35,
+    calc_optimal_sacrifice_paye,
     inverse_solve_gross_salary,
 )
-from payday.calculators.inside_ir35 import InsideIR35Calculator
 
 
 class TestInverseSolveGrossSalary(unittest.TestCase):
@@ -22,18 +23,14 @@ class TestInverseSolveGrossSalary(unittest.TestCase):
         """Round-trip: solve_gross_salary(inverse(target)) ≈ target (low)."""
         for target in [0, 2500, 5000]:
             budget = inverse_solve_gross_salary(target, include_er_pension=False)
-            gross = InsideIR35Calculator.solve_gross_salary(
-                budget, include_er_pension=False
-            )
+            gross = InsideIR35Calculator.solve_gross_salary(budget, include_er_pension=False)
             self.assertEqual(gross, target)
 
     def test_inverse_round_trip_no_pension_mid(self):
         """Round-trip: solve_gross_salary(inverse(target)) ≈ target (mid)."""
         for target in [6000, 15000, 50000, 100000]:
             budget = inverse_solve_gross_salary(target, include_er_pension=False)
-            gross = InsideIR35Calculator.solve_gross_salary(
-                budget, include_er_pension=False
-            )
+            gross = InsideIR35Calculator.solve_gross_salary(budget, include_er_pension=False)
             self.assertEqual(gross, target)
 
     def test_inverse_include_pension_below_5000(self):
@@ -60,9 +57,7 @@ class TestInverseSolveGrossSalary(unittest.TestCase):
         """Round-trip with pension enabled."""
         for target in [4000, 8000, 25000, 60000]:
             budget = inverse_solve_gross_salary(target, include_er_pension=True)
-            gross = InsideIR35Calculator.solve_gross_salary(
-                budget, include_er_pension=True
-            )
+            gross = InsideIR35Calculator.solve_gross_salary(budget, include_er_pension=True)
             self.assertEqual(gross, target)
 
 
@@ -98,11 +93,14 @@ class TestCalcOptimalSacrificePAYE(unittest.TestCase):
         self.assertEqual(result, 0)
 
     def test_default_cap_is_100k(self):
-        """Default cap should be 100,000."""
+        """Default cap resolves to the tax year's PA taper threshold (100,000)."""
         from inspect import signature
 
         sig = signature(calc_optimal_sacrifice_paye)
-        self.assertEqual(sig.parameters["cap"].default, 100_000)
+        self.assertIsNone(sig.parameters["cap"].default)
+        # 150k gross targeting 100k ANI -> 50k sacrifice (same as explicit cap).
+        self.assertEqual(calc_optimal_sacrifice_paye(150_000), 50_000)
+        self.assertEqual(calc_optimal_sacrifice_paye(150_000), calc_optimal_sacrifice_paye(150_000, cap=100_000))
 
     def test_sacrifice_capped_at_60k(self):
         """Gross well above cap → sacrifice capped at £60k/year."""
@@ -150,16 +148,12 @@ class TestCalcOptimalSacrificeInsideIR35(unittest.TestCase):
         # target_gross = 100000 - 20000 = 80000
         # target_budget = 80000 * 1.155 - 750 = 91650
         # sacrifice = 144000 - 91650 - 1200 = 51150
-        result = calc_optimal_sacrifice_inside_ir35(
-            144_000, 1200, cap=100_000, existing_income=20_000
-        )
+        result = calc_optimal_sacrifice_inside_ir35(144_000, 1200, cap=100_000, existing_income=20_000)
         self.assertEqual(result, 51_150)
 
     def test_existing_income_exceeds_cap(self):
         """Existing income > cap → can't fix with sacrifice, return 0."""
-        result = calc_optimal_sacrifice_inside_ir35(
-            144_000, 1200, cap=100_000, existing_income=120_000
-        )
+        result = calc_optimal_sacrifice_inside_ir35(144_000, 1200, cap=100_000, existing_income=120_000)
         self.assertEqual(result, 0)
 
     def test_custom_cap(self):
@@ -183,19 +177,21 @@ class TestCalcOptimalSacrificeInsideIR35(unittest.TestCase):
         self.assertGreaterEqual(result, 0)
 
     def test_default_cap_is_100k(self):
-        """Default cap should be 100,000."""
+        """Default cap resolves to the tax year's PA taper threshold (100,000)."""
         from inspect import signature
 
         sig = signature(calc_optimal_sacrifice_inside_ir35)
-        self.assertEqual(sig.parameters["cap"].default, 100_000)
+        self.assertIsNone(sig.parameters["cap"].default)
+        self.assertEqual(
+            calc_optimal_sacrifice_inside_ir35(144_000, 1200),
+            calc_optimal_sacrifice_inside_ir35(144_000, 1200, cap=100_000),
+        )
 
     def test_other_income_reduces_target_inside(self):
         """Other income is part of ANI; it reduces target gross like existing."""
         # 144k assignment, 1200 margin, 100k cap, 10k other
         # target_gross = 90k → budget 103200 → sacrifice 39600
-        result = calc_optimal_sacrifice_inside_ir35(
-            144_000, 1200, cap=100_000, other_income=10_000
-        )
+        result = calc_optimal_sacrifice_inside_ir35(144_000, 1200, cap=100_000, other_income=10_000)
         self.assertEqual(result, 39_600)
 
     def test_sacrifice_capped_at_60k(self):
