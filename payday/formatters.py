@@ -1,27 +1,44 @@
-from payday.models import SalaryBreakdown
+from payday.models import AnySalaryBreakdown
 
 
-def format_gbp(amount: int | float) -> str:
+def format_gbp(amount: float) -> str:
     """Format pounds with commas and optional negative sign.
 
-    >>> format_gbp(50000)
-    '£50,000'
-    >>> format_gbp(-3421)
-    '-£3,421'
-    >>> format_gbp(30000.51)
-    '£30,001'
+    Args:
+        amount: Amount in pounds to format. Fractional pounds are
+            rounded to the nearest pound.
+
+    Returns:
+        The amount formatted with a ``£`` sign and thousands
+        separators, prefixed with ``-`` when negative.
+
+    Example:
+        >>> format_gbp(50000)
+        '£50,000'
+        >>> format_gbp(-3421)
+        '-£3,421'
+        >>> format_gbp(30000.51)
+        '£30,001'
     """
     if amount < 0:
         return f"-£{-amount:,.0f}"
     return f"£{amount:,.0f}"
 
 
-def _day_rate_context(breakdown: SalaryBreakdown) -> str:
-    """Build day-rate suffix for modes with day rates."""
+def _day_rate_context(breakdown: AnySalaryBreakdown) -> str:
+    """Build day-rate suffix for modes with day rates.
+
+    Args:
+        breakdown: Breakdown whose recorded inputs supply the day
+            rate, working days, and contract period.
+
+    Returns:
+        A suffix naming the day rate and day count, with the contract
+        period when recorded, or an empty string when no day rate or
+        day count is recorded.
+    """
     day_rate = breakdown.inputs.get("day_rate")
-    days = breakdown.inputs.get("effective_working_days") or breakdown.inputs.get(
-        "working_days"
-    )
+    days = breakdown.inputs.get("effective_working_days") or breakdown.inputs.get("working_days")
     period = breakdown.inputs.get("contract_period")
     if day_rate and days:
         suffix = f", {period}" if period else ""
@@ -29,15 +46,26 @@ def _day_rate_context(breakdown: SalaryBreakdown) -> str:
     return ""
 
 
-def _mode_title(breakdown: SalaryBreakdown) -> str:
-    """Return a human-readable title for the mode."""
+def _mode_title(breakdown: AnySalaryBreakdown) -> str:
+    """Return a human-readable title for the mode.
+
+    Args:
+        breakdown: Breakdown whose mode and recorded inputs supply
+            the title text and any Scotland, contract-period, or
+            existing-income suffixes.
+
+    Returns:
+        The mode title for the breakdown's tax year, with ``[Scotland]``,
+        the contract period, and existing income appended when recorded.
+    """
+    label = breakdown.tax_year.label
     titles = {
-        "PAYE": "PAYE Salary Breakdown — 2026/27",
-        "Inside IR35": "Inside IR35 (Umbrella) — 2026/27",
-        "Outside IR35": "Outside IR35 (Ltd Co) — 2026/27",
-        "Sole Trader": "Sole Trader (Self-Employed) — 2026/27",
+        "PAYE": f"PAYE Salary Breakdown — {label}",
+        "Inside IR35": f"Inside IR35 (Umbrella) — {label}",
+        "Outside IR35": f"Outside IR35 (Ltd Co) — {label}",
+        "Sole Trader": f"Sole Trader (Self-Employed) — {label}",
     }
-    title = titles.get(breakdown.mode, f"{breakdown.mode} — 2026/27")
+    title = titles.get(breakdown.mode, f"{breakdown.mode} — {label}")
     if breakdown.inputs.get("region") == "scotland":
         title += "  [Scotland]"
     period = breakdown.inputs.get("contract_period")
@@ -49,9 +77,23 @@ def _mode_title(breakdown: SalaryBreakdown) -> str:
     return title
 
 
-def format_breakdown(breakdown: SalaryBreakdown) -> str:
-    """Format a SalaryBreakdown into a terminal-friendly waterfall table."""
-    lines = []
+def format_breakdown(breakdown: AnySalaryBreakdown) -> str:
+    """Format a SalaryBreakdown into a terminal-friendly waterfall table.
+
+    Each step is rendered as an indented label with its amount
+    right-aligned, subtotals preceded by a separator, day-rate context
+    on assignment/revenue lines for day-rate modes, and a
+    salary/dividend/retained-profit breakdown on the Outside IR35
+    Take-Home line when those inputs are recorded.
+
+    Args:
+        breakdown: Breakdown to format, including its steps and the
+            recorded inputs used for the title and line annotations.
+
+    Returns:
+        The breakdown rendered as newline-joined table lines.
+    """
+    lines: list[str] = []
     width = 46
     col_gap = 2  # Min space between label end and amount start
 
@@ -84,7 +126,7 @@ def format_breakdown(breakdown: SalaryBreakdown) -> str:
         # Outside IR35 Take-Home gets salary/dividend breakdown
         extra = ""
         if step.label == "Take-Home" and breakdown.mode == "Outside IR35":
-            salary = breakdown.inputs.get("salary", 12570)
+            salary = breakdown.inputs.get("salary", breakdown.tax_year.personal_allowance)
             net_divs = breakdown.inputs.get("net_dividends")
             if net_divs is None:
                 net_divs = breakdown.annual_take_home - salary

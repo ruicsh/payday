@@ -16,6 +16,15 @@ ENGLAND_WALES_2026_27: list[date] = [
 
 
 def weekdays_in_range(start: date, end: date) -> int:
+    """Count weekdays (Monday-Friday) in an inclusive date range.
+
+    Args:
+        start: First date in the range, inclusive.
+        end: Last date in the range, inclusive.
+
+    Returns:
+        Number of weekdays from ``start`` through ``end``, inclusive.
+    """
     days = (end - start).days + 1
     full_weeks = days // 7
     weekdays = full_weeks * 5
@@ -29,6 +38,20 @@ def weekdays_in_range(start: date, end: date) -> int:
 
 
 def working_days_in_range(start: date, end: date, holidays: set[date]) -> int:
+    """Count working days in an inclusive date range.
+
+    A working day is a weekday in the range that is not a holiday
+    falling on a weekday in the range.
+
+    Args:
+        start: First date in the range, inclusive.
+        end: Last date in the range, inclusive.
+        holidays: Holiday dates to exclude when they fall on a weekday
+            within the range.
+
+    Returns:
+        Number of weekdays in the range, excluding weekday holidays.
+    """
     count = weekdays_in_range(start, end)
     for h in holidays:
         if start <= h <= end and h.weekday() < 5:
