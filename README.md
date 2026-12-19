@@ -6,6 +6,29 @@ Run it via `just run` (defaults to `payday.json`) or `just run myconfig.json`. O
 
 ---
 
+## Installation
+
+Requires Python 3.12 or later. Clone the repository, then install it with [uv](https://docs.astral.sh/uv/) or pip:
+
+```bash
+git clone https://github.com/ruicsh/payday.py.git
+cd payday
+uv sync          # creates .venv from uv.lock
+# or: pip install .
+```
+
+## Quick Start
+
+```bash
+just run                    # uses payday.json if present, else the contract picker
+just run custom.json        # uses a specific config file
+uv run python -m payday --config payday.json
+```
+
+See [Usage](#usage) for the launcher script and interactive options.
+
+---
+
 ## Modes
 
 ### 1. PAYE (Regular Employment)
@@ -17,7 +40,7 @@ For permanent employees on a fixed annual salary.
 | Annual gross salary        | —         | Your full-year salary before deductions                                                                                                 |
 | Other taxable income       | £0        | All other taxable income (savings interest, property, etc.); reduces remaining Personal Allowance/rate bands and feeds the Annual Allowance taper |
 | Receives Child Benefit     | No        | Whether you (or your partner) receive Child Benefit — when `true` HICBC claws back Child Benefit at £60k–£80k ANI; auto-calc targets £60k ANI (saving ~47% for 1 child, ~56% for 3) instead of £100k |
-| Number of children         | 1         | Number of children receiving Child Benefit (≥ 1); only used when Child Benefit is claimed — scales the annual benefit (£1,354 for 1, £2,251 for 2, £3,148 for 3) |
+| Number of children         | 1         | Number of children receiving Child Benefit (≥ 1); only used when Child Benefit is claimed — scales the annual benefit (£1,406 for 1, £2,337 for 2, £3,268 for 3) |
 | Salary sacrifice (monthly) | auto-calc | Reduces taxable income (capped at £60k/yr, tapered to £10k when threshold >£200k and adjusted >£260k); auto-calc targets £100k ANI (or £60k when Child Benefit is claimed)    |
 | Workplace pension scheme   | `relief_at_source` | `relief_at_source` (default — e.g. NEST: member pays 80% from net pay, provider claims 20% basic-rate relief and basic-rate band is extended by gross) or `net_pay` (contribution deducted before tax; relief at marginal rate). Only applies to auto-enrolment workplace pension; salary sacrifice is separate. |
 
@@ -54,7 +77,7 @@ For contractors working through an umbrella company. The umbrella sits between t
 | Existing dividend income   | £0                    | Dividends already received this tax year                                                                                     |
 | Other taxable income       | £0                    | All other taxable income (savings interest, property, etc.); reduces remaining Personal Allowance/rate bands and feeds the Annual Allowance taper |
 | Receives Child Benefit     | No                    | Whether you (or your partner) receive Child Benefit — when `true` HICBC claws back Child Benefit at £60k–£80k ANI; auto-calc targets £60k ANI instead of £100k |
-| Number of children         | 1                     | Number of children receiving Child Benefit (≥ 1); only used when Child Benefit is claimed — scales the annual benefit (£1,354 for 1, £2,251 for 2, £3,148 for 3) |
+| Number of children         | 1                     | Number of children receiving Child Benefit (≥ 1); only used when Child Benefit is claimed — scales the annual benefit (£1,406 for 1, £2,337 for 2, £3,268 for 3) |
 | Salary sacrifice (monthly) | auto-calc             | Reduces taxable income (capped at £60k/yr, tapered to £10k when threshold >£200k and adjusted >£260k); auto-calc targets £100k ANI (or £60k when Child Benefit is claimed). PayStream also supports a per-day sacrifice instead (see below). |
 | Workplace pension scheme   | `relief_at_source` | `relief_at_source` (default — e.g. NEST: member pays 80% from net pay, provider claims 20% and basic-rate band is extended) or `net_pay` (contribution deducted before tax; relief at marginal rate). Only applies to auto-enrolment workplace pension; salary sacrifice is separate. |
 
@@ -205,7 +228,7 @@ All rates, thresholds and formulas used in this project are sourced from the fol
 
 ### National Insurance Categories (Class 1 employee rates, 2026/27)
 
-The NI category letter on your payslip selects the employee Class 1 NI rates applied to your take-home. It is set via `ni_category` in the config (or prompted interactively) for **PAYE**, **Inside IR35** and **Outside IR35**. Sole Trader uses Class 4 NI (Self Assessment), which has no category letters, so `ni_category` is ignored there. Only the letters that change employee take-home are supported. Rates per [gov.uk](https://www.gov.uk/national-insurance-rates-letters):
+The NI category letter on your payslip selects the employee Class 1 NI rates applied to your take-home. It is set via `ni_category` in the config (or prompted interactively) for **PAYE**, **Inside IR35** and **Outside IR35**. Sole Trader uses Class 4 NI (Self Assessment), which has no category letters, so `ni_category` is ignored there. Only A/B/C/Z are supported (D/E/I and J/L also change employee rates but are not offered). Rates per [gov.uk](https://www.gov.uk/national-insurance-rates-letters):
 
 | Letter | Applies to | Employee NI (PT→UEL / >UEL) |
 |--------|------------|------------------------------|
@@ -297,7 +320,7 @@ All fields are optional.
 | `daily_salary_sacrifice`   | int or str or null  | Per-day amount (PayStream only), `"max"`, or `"auto"` (`true` = `"auto"`). Mutually exclusive with `monthly_*`. `"max"` is capped at the tapered Annual Allowance. |
 | `income_target`            | int, bool, or null  | Fixed cap (≥ 1); `null`/`true` = prompt for cap (default £100,000, or £60,000 when `has_child_benefit: true`); `false` = no target (max out pension, capped at tapered Annual Allowance). Only relevant with `"auto"` sacrifice. |
 | `has_child_benefit`        | bool or null        | `true` = you (or your partner) receive Child Benefit — HICBC applies (£60k–£80k), auto-calc defaults to £60k ANI. `false`/`null` = no Child Benefit (default). |
-| `num_children`             | int, bool, or null  | Number of children receiving Child Benefit (≥ 1); `true`/`null` = 1. Only used when `has_child_benefit: true`; scales the annual benefit (£1,354 for 1, £2,251 for 2, £3,148 for 3) and HICBC. |
+| `num_children`             | int, bool, or null  | Number of children receiving Child Benefit (≥ 1); `true`/`null` = 1. Only used when `has_child_benefit: true`; scales the annual benefit (£1,406 for 1, £2,337 for 2, £3,268 for 3) and HICBC. |
 | `director_salary`          | int, bool, or null  | Annual director salary (Outside IR35 only, ≥ 0); `true` = £12,570 (default optimal salary). Above £12,570 incurs Income Tax + Employee NI. |
 | `director_pension`         | int, bool, or null  | Annual company pension contribution to director's SIPP (≥ 0, max £60k, tapered to £10k when threshold >£200k and adjusted >£260k). `true` = £0 (no contribution). |
 | `company_expenses`         | int, bool, or null  | Annual company running costs (Outside IR35 only, ≥ 0); `true` = £0. Reduces Corporation Tax. |
@@ -314,6 +337,7 @@ All fields are optional.
 | `pension_method`           | string or null      | Workplace pension scheme for PAYE and Inside IR35 auto-enrolment: `"relief_at_source"` (default — e.g. NEST: 80% from net pay, 20% claimed by provider, basic-rate band extended) or `"net_pay"` (deducted before tax; relief at marginal rate). Only applies to auto-enrolment; salary sacrifice is separate. |
 | `student_loan_plan`        | string or null      | Undergraduate plan: `"plan1"`, `"plan2"`, `"plan4"`, `"plan5"` (or `null` = no loan). Pick the plan that matches your **funding body** and course start date — see [Student loan plans](#student-loan-plans) (e.g. SAAS-funded = `plan4`, Student Finance NI = `plan1`). All modes — PAYE/Inside IR35 via PAYE, Outside IR35 via Self Assessment on salary+dividends, Sole Trader via Self Assessment on taxable profit + existing. Scotland and NI **postgraduate** loans are not a separate plan: they repay under `"plan4"` (Scotland) and `"plan1"` (NI) at 9%, combined with the undergraduate debt. Lifelong Learning Entitlement (from Jan 2027) and Advanced Learner Loans also use existing plans: `"plan5"` (post-Aug-2023) or `"plan2"` (pre-2023). |
 | `postgraduate_loan`        | bool or null        | `true` = Postgraduate Loan (**Plan 3**, England & Wales only — 6% above £21,000); stacks on top of `student_loan_plan`. `false`/`null` = none. Independent — valid without an undergraduate plan. Postgraduate loans funded by **Scotland**/**Northern Ireland** are not Plan 3 — they are covered by `student_loan_plan: "plan4"` / `"plan1"` instead. |
+| `tax_year`                 | string or null      | Tax year label from the `TAX_YEARS` registry in `payday/tax_years.py` (currently only `"2026/27"`); `null`/absent = 2026/27. Unknown labels are rejected at config load. |
 
 ### Student loan plans
 
@@ -475,11 +499,24 @@ All undergraduate plans (1/2/4/5) repay **9%** above their thresholds (£26,900 
 - **Outside IR35 retained profit:** clamped to distributable profit (CT still applies — only dividend tax is deferred). Retaining more than distributable simply results in zero dividends.
 - **Outside IR35 company expenses:** treated as allowable company running costs (accountancy, insurance, software) reducing profit before Corporation Tax — distinct from Sole Trader `business_expenses`.
 - **Outside IR35 VAT Flat Rate Scheme:** when `vat_registered: true` and `vat_scheme: flat_rate`, the surplus (20% VAT charged minus flat% of VAT-inclusive turnover) is **taxable trading income** added to Company Profit before Corporation Tax (per [BIM31585](https://www.gov.uk/hmrc-internal-manuals/business-income-manual/bim31585)). Shown as `Flat Rate VAT Surplus (X%)` in the waterfall. `standard` is cash-neutral (no profit effect). `vat_flat_rate` defaults to 16.5% (limited cost trader since 1 Apr 2017 per [VAT Notice 733 ¶4.4](https://www.gov.uk/guidance/flat-rate-scheme-for-small-businesses-vat-notice-733--2)); other sector rates 4%–14.5% can be set via `vat_flat_rate` (e.g. `0.145`).
-- **High Income Child Benefit Charge (HICBC):** from £60,000 ANI Child Benefit is clawed back at 1% per *complete* £200 (≈£60k–£80k, rounded *down* per ITEPA s.681C), 100% wiped at £80,000. Set `has_child_benefit: true` to enable HICBC advisory (`Child Benefit (HICBC XX%…)`) and to make auto sacrifice target £60k (saving ~47% effective for 1 child, ~56% for 3). Set `num_children` to scale the benefit (£1,354/£2,251/£3,148 for 1/2/3). ANI = employment + other taxable income − salary sacrifice (PAYE/Inside) or + dividends/self-employment as applicable.
+- **High Income Child Benefit Charge (HICBC):** from £60,000 ANI Child Benefit is clawed back at 1% per *complete* £200 (≈£60k–£80k, rounded *down* per ITEPA s.681C), 100% wiped at £80,000. Set `has_child_benefit: true` to enable HICBC advisory (`Child Benefit (HICBC XX%…)`) and to make auto sacrifice target £60k (saving ~47% effective for 1 child, ~56% for 3). Set `num_children` to scale the benefit (£1,406/£2,337/£3,268 for 1/2/3). ANI = employment + other taxable income − salary sacrifice (PAYE/Inside) or + dividends/self-employment as applicable.
 
 > `just run` passes `--config payday.json` by default, so a `payday.json` in the working directory is picked up automatically when using `just run`. Running bare `python3 -m payday` — or `./payday.sh` with no arguments, which forwards args verbatim — skips `payday.json` entirely and opens the contract picker instead.
 
 ---
+
+## Development
+
+Tooling is pinned in the `justfile` and CI (ruff 0.15.16, pyright 1.1.410). Run all checks with:
+
+```bash
+just check        # lint + format check + type check + tests
+just lint         # ruff check payday/ tests/
+just format       # ruff format payday/ tests/
+just typecheck    # pyright payday/ (strict mode, see pyproject.toml)
+```
+
+Formatting and lint rules live in `pyproject.toml` (`[tool.ruff]`, 120-character lines, double quotes); type checking uses pyright in strict mode (`[tool.pyright]`). CI (`.github/workflows/ci.yml`) runs the same checks on every push and pull request against Python 3.12 and 3.13.
 
 ## Testing
 
@@ -490,10 +527,10 @@ just test
 Or directly:
 
 ```bash
-python3 -m unittest discover -v -s payday/tests
+python3 -m unittest discover -v -s tests
 ```
 
-All tests pass (787 test cases and counting).
+All tests pass (827 test cases and counting).
 
 ---
 
