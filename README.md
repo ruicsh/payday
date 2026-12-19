@@ -2,7 +2,7 @@
 
 A command-line tool to calculate take-home pay under four different UK employment structures, using 2026/27 tax rates.
 
-Run it via `make run` (defaults to `payday.json`) or `make run myconfig.json`. Or directly with `python3 -m payday`.
+Run it via `just run` (defaults to `payday.json`) or `just run myconfig.json`. Or directly with `python3 -m payday`.
 
 ---
 
@@ -221,8 +221,8 @@ Note: employer NI is always modelled at the standard 15% above the £5,000 Secon
 ## Usage
 
 ```bash
-make run              # shows a picker, or uses payday.json if it exists
-make run custom.json  # uses custom.json
+just run              # shows a picker, or uses payday.json if it exists
+just run custom.json  # uses custom.json
 ```
 
 Or directly:
@@ -239,7 +239,7 @@ Or via the launcher (uses the project venv):
 ./payday.sh --init     # writes a payday.json template
 ```
 
-When run without a valid `--config` (e.g. `make run` with no `payday.json` present), you'll be shown a list of contracts from `contracts/` and prompted to pick one. Selecting `[0] Manual entry` (or pressing Enter) skips the contract and prompts interactively.
+When run without a valid `--config` (e.g. `just run` with no `payday.json` present), you'll be shown a list of contracts from `contracts/` and prompted to pick one. Selecting `[0] Manual entry` (or pressing Enter) skips the contract and prompts interactively.
 
 Follow the prompts to select a mode and enter your details. You'll be asked about salary sacrifice, Child Benefit (for HICBC), existing income/dividends and other taxable income (savings, property, etc.) where applicable.
 
@@ -477,14 +477,14 @@ All undergraduate plans (1/2/4/5) repay **9%** above their thresholds (£26,900 
 - **Outside IR35 VAT Flat Rate Scheme:** when `vat_registered: true` and `vat_scheme: flat_rate`, the surplus (20% VAT charged minus flat% of VAT-inclusive turnover) is **taxable trading income** added to Company Profit before Corporation Tax (per [BIM31585](https://www.gov.uk/hmrc-internal-manuals/business-income-manual/bim31585)). Shown as `Flat Rate VAT Surplus (X%)` in the waterfall. `standard` is cash-neutral (no profit effect). `vat_flat_rate` defaults to 16.5% (limited cost trader since 1 Apr 2017 per [VAT Notice 733 ¶4.4](https://www.gov.uk/guidance/flat-rate-scheme-for-small-businesses-vat-notice-733--2)); other sector rates 4%–14.5% can be set via `vat_flat_rate` (e.g. `0.145`).
 - **High Income Child Benefit Charge (HICBC):** from £60,000 ANI Child Benefit is clawed back at 1% per *complete* £200 (≈£60k–£80k, rounded *down* per ITEPA s.681C), 100% wiped at £80,000. Set `has_child_benefit: true` to enable HICBC advisory (`Child Benefit (HICBC XX%…)`) and to make auto sacrifice target £60k (saving ~47% effective for 1 child, ~56% for 3). Set `num_children` to scale the benefit (£1,354/£2,251/£3,148 for 1/2/3). ANI = employment + other taxable income − salary sacrifice (PAYE/Inside) or + dividends/self-employment as applicable.
 
-> `make run` passes `--config payday.json` by default, so a `payday.json` in the working directory is picked up automatically when using `make run`. Running bare `python3 -m payday` — or `./payday.sh` with no arguments, which forwards args verbatim — skips `payday.json` entirely and opens the contract picker instead.
+> `just run` passes `--config payday.json` by default, so a `payday.json` in the working directory is picked up automatically when using `just run`. Running bare `python3 -m payday` — or `./payday.sh` with no arguments, which forwards args verbatim — skips `payday.json` entirely and opens the contract picker instead.
 
 ---
 
 ## Testing
 
 ```bash
-make test
+just test
 ```
 
 Or directly:
