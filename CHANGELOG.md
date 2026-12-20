@@ -78,17 +78,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   validation helper added to `common.py`.
 - CLI split: all prompt helpers moved from `payday/command_line_interface.py`
   to new `payday/prompts.py`; the CLI module keeps mode selection, per-mode
-  runners, and `main` (1,846 -> 460 lines).
+  runners, and `main` (1,846 -> 498 lines).
 - Decomposed the longest functions into private helpers with unchanged
   behaviour: validation preambles, step assembly, PayStream/generic gross
   solving, VAT profit, and salary-sacrifice prompt resolution
   (`prompt_salary_sacrifice` 325 -> 241 lines; `calculate` methods
-  448/435/279/240 -> 348/359/250/160 lines including docstrings).
+  (Inside IR35/Outside IR35/Sole Trader/PAYE)
+  448/435/279/240 -> 324/279/207/167 lines including docstrings).
 - Step-assembly helpers in all four calculators now take a frozen
-  `_StepsContext` dataclass instead of 17-30 explicit parameters.
+  step-context dataclass (`_StepsContext` for PAYE, `CalculationContext`
+  in the `*_steps` modules) instead of 17-30 explicit parameters.
 - Salary-sacrifice prompts split into `payday/salary_sacrifice_prompts.py`
-  (`prompts.py` 1,783 -> 924 lines); `calc_income_tax` split into Scotland
-  and rUK helpers (135 -> 80 lines).
+  (`prompts.py` 1,783 -> 944 lines); `calc_income_tax` split into Scotland
+  and rUK helpers (135 -> 84 lines).
 - Umbrella gross solver (`solve_gross_salary`), `paystream_max_pension`,
   and both tapered sacrifice caps moved to `payday/calculators/common.py`;
   prompt modules now import caps from `common` instead of the mode
@@ -96,14 +98,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Further decomposition with unchanged behaviour: inside/outside/sole
   tax and Annual Allowance blocks extracted, outside salary/ER-NI and
   director-pension cap blocks extracted, `config._validate_field` split
-  into per-category helpers (134 -> 26 lines), and sacrifice-prompt
+  into per-category helpers (134 -> 27 lines), and sacrifice-prompt
   dispatch bundled into a `_SacrificePromptContext`
-  (`prompt_salary_sacrifice` 241 -> 87 lines).
+  (`prompt_salary_sacrifice` 241 -> 111 lines).
 - Per-mode `inputs` dict construction centralised into `_build_inputs`
   helpers in all four calculators.
 - CLI tests split by subject: `tests/test_prompts.py`,
   `tests/test_salary_sacrifice_prompts.py`, and a slim
-  `tests/test_command_line_interface.py` (151 tests unchanged).
+  `tests/test_command_line_interface.py` (152 tests in total).
 
 ### Fixed
 
@@ -113,7 +115,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Outside IR35 formatter: Take-Home annotation again synthesizes the
   Dividends figure from annual take-home when `net_dividends` is not
   recorded in inputs.
-- Added missing return annotations (`-> SalaryBreakdown` on the four `_run_*`
+- Added missing return annotations (`-> AnySalaryBreakdown` on the four `_run_*`
   helpers in `payday/command_line_interface.py`; tuple return on
   `_tax_components` in `payday/income_tax.py`).
 - Wrapped lines exceeding 120 characters in source and tests.

@@ -20,7 +20,7 @@ uv sync          # creates .venv from uv.lock
 ## Quick Start
 
 ```bash
-just run                    # uses payday.json if present, else the contract picker
+just run                    # uses payday.json; errors if missing (see Usage for the picker)
 just run custom.json        # uses a specific config file
 uv run python -m payday --config payday.json
 ```
@@ -244,7 +244,7 @@ Note: employer NI is always modelled at the standard 15% above the £5,000 Secon
 ## Usage
 
 ```bash
-just run              # shows a picker, or uses payday.json if it exists
+just run              # uses payday.json; errors if missing
 just run custom.json  # uses custom.json
 ```
 
@@ -262,7 +262,7 @@ Or via the launcher (uses the project venv):
 ./payday.sh --init     # writes a payday.json template
 ```
 
-When run without a valid `--config` (e.g. `just run` with no `payday.json` present), you'll be shown a list of contracts from `contracts/` and prompted to pick one. Selecting `[0] Manual entry` (or pressing Enter) skips the contract and prompts interactively.
+When run without `--config` (bare `python3 -m payday`, or `./payday.sh` with no arguments), you'll be shown a list of contracts from `contracts/` and prompted to pick one. Selecting `[0] Manual entry` (or pressing Enter) skips the contract and prompts interactively. `just run` always passes `--config payday.json`, so a missing `payday.json` exits with an error instead of opening the picker.
 
 Follow the prompts to select a mode and enter your details. You'll be asked about salary sacrifice, Child Benefit (for HICBC), existing income/dividends and other taxable income (savings, property, etc.) where applicable.
 
@@ -295,7 +295,7 @@ Every field follows a three-state convention:
 | `true` | Use the field's default / auto value (see per-field notes below)       |
 | `false` | Off / disabled — only valid for the fields that support it            |
 
-`false` is only meaningful for `salary_sacrifice_enabled`, `is_paystream`, `employment_allowance`, `has_child_benefit`, `postgraduate_loan`, `vat_registered`, and `income_target`. Every other field rejects a JSON `false` (use `true` for the default, or `null` to prompt). `mode`, `salary`, and `day_rate` accept neither — they have no default and must be given a real value or prompted.
+`false` is only meaningful for `salary_sacrifice_enabled`, `is_paystream`, `employment_allowance`, `has_child_benefit`, `postgraduate_loan`, `vat_registered`, `is_first_year_sole_trader`, and `income_target`. Every other field rejects a JSON `false` (use `true` for the default, or `null` to prompt). `mode`, `salary`, and `day_rate` accept neither — they have no default and must be given a real value or prompted.
 
 ### Schema
 
@@ -333,7 +333,7 @@ All fields are optional.
 | `personal_pension`         | int, bool, or null  | Annual personal pension contribution (Sole Trader only, ≥ 0, max £60k, tapered to £10k when threshold >£200k and adjusted >£260k); `true` = £0. Reduces Income Tax but not Class 4 NI. |
 | `is_first_year_sole_trader` | bool or null       | `true` = first year as sole trader — when the Self Assessment bill (Income Tax + Class 4 NI) exceeds £1,000, cash needed is 200% (bill + two 50% payments on account per [GOV.UK](https://www.gov.uk/understand-self-assessment-bill/payments-on-account)). `false`/`null` = not first year (cash = bill). Does not affect take-home. |
 | `region`                   | string or null      | Where you **live/work** for Income Tax: `"scotland"` = Scottish Income Tax; `"england"`/`"wales"`/`"northern_ireland"`/`"rest_of_uk"` (or `null`) = rUK rates. Non-Scottish aliases are equivalent to `rest_of_uk`. This does **not** determine your student-loan plan — that is set by where you were *funded* (see [Student loan plans](#student-loan-plans)). |
-| `ni_category`              | string or null      | NI category letter: `"A"` (default), `"B"`, `"C"`, `"Z"` (case-insensitive). Applies to PAYE, Inside IR35 and Outside IR35 (Class 1 NI). Not used for Sole Trader (Class 4 NI has no categories). See [NI categories](#national-insurance-categories). |
+| `ni_category`              | string or null      | NI category letter: `"A"` (default), `"B"`, `"C"`, `"Z"` (case-insensitive). Applies to PAYE, Inside IR35 and Outside IR35 (Class 1 NI). Not used for Sole Trader (Class 4 NI has no categories). See [NI categories](#national-insurance-categories-class-1-employee-rates-202627). |
 | `pension_method`           | string or null      | Workplace pension scheme for PAYE and Inside IR35 auto-enrolment: `"relief_at_source"` (default — e.g. NEST: 80% from net pay, 20% claimed by provider, basic-rate band extended) or `"net_pay"` (deducted before tax; relief at marginal rate). Only applies to auto-enrolment; salary sacrifice is separate. |
 | `student_loan_plan`        | string or null      | Undergraduate plan: `"plan1"`, `"plan2"`, `"plan4"`, `"plan5"` (or `null` = no loan). Pick the plan that matches your **funding body** and course start date — see [Student loan plans](#student-loan-plans) (e.g. SAAS-funded = `plan4`, Student Finance NI = `plan1`). All modes — PAYE/Inside IR35 via PAYE, Outside IR35 via Self Assessment on salary+dividends, Sole Trader via Self Assessment on taxable profit + existing. Scotland and NI **postgraduate** loans are not a separate plan: they repay under `"plan4"` (Scotland) and `"plan1"` (NI) at 9%, combined with the undergraduate debt. Lifelong Learning Entitlement (from Jan 2027) and Advanced Learner Loans also use existing plans: `"plan5"` (post-Aug-2023) or `"plan2"` (pre-2023). |
 | `postgraduate_loan`        | bool or null        | `true` = Postgraduate Loan (**Plan 3**, England & Wales only — 6% above £21,000); stacks on top of `student_loan_plan`. `false`/`null` = none. Independent — valid without an undergraduate plan. Postgraduate loans funded by **Scotland**/**Northern Ireland** are not Plan 3 — they are covered by `student_loan_plan: "plan4"` / `"plan1"` instead. |
@@ -488,7 +488,7 @@ All undergraduate plans (1/2/4/5) repay **9%** above their thresholds (£26,900 
 - **Sacrifice needs `salary_sacrifice_enabled: true`.** In config mode, a `null` or `false` value silently disables salary sacrifice (no prompt, £0). Only `true` runs the sacrifice logic.
 - **`daily_salary_sacrifice` requires `is_paystream: true`** and is rejected for generic umbrellas. It also needs `working_days` (or `days_off`) to convert per-day to annual.
 - **`monthly_*` and `daily_*` are mutually exclusive** — setting both fails validation.
-- **`income_target: false` is not an error** — it deliberately means "no cap, maximise the pension". Every other field's `false` is rejected.
+- **`income_target: false` is not an error** — it deliberately means "no cap, maximise the pension". The boolean fields listed under [How config values behave](#how-config-values-behave) likewise accept `false` as off; every other field rejects `false`.
 - `start_date`, `days_off`, `umbrella_margin`, `working_days`, `existing_*`, `director_salary`, `company_expenses`, `retained_profit`, `director_pension`, `business_expenses`, `personal_pension`, and the sacrifice amounts all accept `true` as "use the default".
 - **`start_date` replaces `start_month`** (breaking change): give an exact ISO date (`"2026-08-17"`) within the selected tax year; dates outside it are rejected. Working days are counted from that exact date, and the contract period label shows it (e.g. `17 Aug 2026–5 Apr 2027 (8 months)`); `contract_months` still counts calendar months touched (a mid-month start counts its first month).
 - **Student loan collection differs by mode:** PAYE & Inside IR35 deduct via PAYE on gross salary; Outside IR35 collects via Self Assessment on total income (salary + dividends) — all post-CT dividends count, and the threshold is reduced by `existing_income` + `existing_dividends`; Sole Trader collects via Self Assessment on taxable profit + existing income/self-employment. For PAYE/Inside IR35 the loan is calculated on income **after** salary sacrifice.
@@ -511,13 +511,13 @@ All undergraduate plans (1/2/4/5) repay **9%** above their thresholds (£26,900 
 Tooling is pinned in the `justfile` and CI (ruff 0.15.16, pyright 1.1.410). Run all checks with:
 
 ```bash
-just check        # lint + format check + type check + tests
+just check        # lint + format + type check + tests
 just lint         # ruff check payday/ tests/
-just format       # ruff format payday/ tests/
+just format       # ruff format payday/ tests/ (rewrites in place)
 just typecheck    # pyright payday/ (strict mode, see pyproject.toml)
 ```
 
-Formatting and lint rules live in `pyproject.toml` (`[tool.ruff]`, 120-character lines, double quotes); type checking uses pyright in strict mode (`[tool.pyright]`). CI (`.github/workflows/ci.yml`) runs the same checks on every push and pull request against Python 3.12 and 3.13.
+Formatting and lint rules live in `pyproject.toml` (`[tool.ruff]`, 120-character lines, double quotes); type checking uses pyright in strict mode (`[tool.pyright]`). CI (`.github/workflows/ci.yml`) runs lint, `ruff format --check`, type checking, and tests on every push and pull request against Python 3.12 and 3.13.
 
 ## Testing
 
@@ -531,7 +531,7 @@ Or directly:
 python3 -m unittest discover -v -s tests
 ```
 
-All tests pass (827 test cases and counting).
+All tests pass (836 test cases and counting).
 
 ---
 
