@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "python-code-style": {
+      "commit": "ec7a90c03fcb6a453bf79e14de611b23d04c1c53",
+      "computedHash": "ac7538b1ccb0e4b1cbcccfe883ff3d5e004e138af1b6830359a81a0400abc71c",
+      "skillPath": "plugins/python-development/skills/python-code-style/SKILL.md",
+      "source": "wshobson/agents",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
